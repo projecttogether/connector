@@ -266,9 +266,8 @@ and is read again at the next sync. A database taken out of the source's setting
 once. The first read of a large workspace takes a while, about two pages a
 second (the rest of Notion's limit stays free for reading rows): the
 status shows _Waiting for content_ and how far it got, and searches find
-the pages read so far. Connector keeps up to 10,000 pages per source (in
-the order of the databases, the newest pages first) and says so when there
-are more.
+the pages read so far. Connector keeps up to 10,000 pages per source,
+the ones edited last, and says so when there are more.
 
 Searches, reading a page and recent changes (the pages edited since the
 date) use the index, so they show an edit after the next read, within a

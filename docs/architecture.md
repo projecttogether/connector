@@ -240,7 +240,8 @@ integration). A sync (`syncNotion`, through `administerSource` with the
    search finds; without any table it stops before removing anything;
 2. lists every page of each table, the newest first by creation, so an
    edit during the listing does not move a page past the cursor (100 a
-   request, up to 10,000 pages; the pages after those go);
+   request); with more than 10,000 pages it keeps the 10,000 edited last
+   of all tables (listing at most 30,000), and the others go;
 3. removes items Notion no longer has: pages not listed in a database
    listed in full, and the pages and tables of databases Notion says are
    gone, that the settings no longer name or that are no longer shared. A

@@ -980,20 +980,23 @@ describe("Notion", () => {
     expect(await found(rita.id, "meeting")).toContain(`notion:page:${MEETING}`);
   });
 
-  it("keeps at most the pages a source may have, and removes the others", async () => {
+  it("keeps the pages edited last of all databases when there are more than a source may have", async () => {
     await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
     await sync();
     const rita = await createUser();
-    expect(await found(rita.id, "team meeting")).toContain(`notion:page:${MEETING}`);
+    expect(await found(rita.id, "expenses")).toEqual([`notion:page:${OLD_POLICY}`]);
     setSyncTuningForTests({ maxPages: 2 });
     try {
       await sync();
     } finally {
       setSyncTuningForTests({ maxPages: 10_000 });
     }
-    expect(await found(rita.id, "team meeting")).not.toContain(`notion:page:${MEETING}`);
+    // The meeting of yesterday stays, though its database comes second; Expenses, edited longest ago, goes.
+    expect(await found(rita.id, "team meeting")).toContain(`notion:page:${MEETING}`);
+    expect(await found(rita.id, "travel policy")).toContain(`notion:page:${POLICY}`);
+    expect(await found(rita.id, "expenses")).toEqual([]);
     expect((await health()).source.status.message).toBe(
-      "Read 2 pages of Wiki, Meeting notes. There are more pages: Connector keeps 2 of them",
+      "Read 2 pages of Wiki, Meeting notes. There are more pages: Connector keeps the 2 edited last",
     );
   });
 

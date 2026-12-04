@@ -95,7 +95,7 @@ describe("Notion's sync", () => {
       "Reading Notion: 1,000 of 1,234 pages so far",
     );
     expect(syncMessage({ ...result, capped: true, unread: 2 })).toBe(
-      "Read 1,234 pages of Wiki, Meeting notes. There are more pages: Connector keeps 10,000 of them. Notion did not give the content of 2 pages: Connector reads them again next time",
+      "Read 1,234 pages of Wiki, Meeting notes. There are more pages: Connector keeps the 10,000 edited last. Notion did not give the content of 2 pages: Connector reads them again next time",
     );
   });
 });

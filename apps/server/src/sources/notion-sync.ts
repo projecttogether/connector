@@ -36,10 +36,11 @@ import { administerSource, SYNC_MS } from "./use";
  * Notion's sync (docs/sources.md, Notion): Notion's API cannot search the
  * text of pages, so the worker reads each Notion source into the index
  * every NOTION_SYNC_MINUTES, and soon after a change to the source. A
- * sync lists every page of the source's databases (up to MAX_PAGES), reads
- * the content of the pages that are new or changed since the last sync
- * (the last edited first), and removes what Notion no longer has: pages it
- * no longer lists in a database it listed in full, pages beyond MAX_PAGES,
+ * sync lists every page of the source's databases (keeping the `maxPages`
+ * edited last), reads the content of the pages that are new or changed
+ * since the last sync (the last edited first), and removes what Notion no
+ * longer has: pages it no longer lists in a database it listed in full,
+ * pages beyond `maxPages`,
  * and the pages and tables of databases the source no longer covers or
  * Notion no longer has. Each page is stored on its own, so a sync cut short
  * (a deploy, its time) loses nothing; the next run goes on where it
@@ -63,6 +64,9 @@ export function setSyncTuningForTests(value: Partial<typeof tuning>) {
 
 /** How long one request of a sync may take. */
 const REQUEST_MS = 30_000;
+
+/** Pages a sync lists at most, as a multiple of the pages a source keeps (the ones edited last). */
+const MAX_LISTED = 3;
 
 /** Pages that fail one after another before a sync stops reading: Notion is in trouble. */
 const MAX_FAILED_PAGES = 3;
@@ -122,6 +126,9 @@ function summaryOf(page: Page): string {
     .replace(/\s+/g, " ")
     .slice(0, 1000);
 }
+
+/** When Notion says the page changed last (ISO), for sorting. */
+const editedAt = (page: Page) => page.last_edited_time ?? "";
 
 const dateOf = (value: string | null | undefined) => {
   const date = value ? new Date(value) : null;
@@ -330,11 +337,21 @@ async function readNotion(context: AdapterContext, deadline: number, stop: Abort
     );
   }
 
-  // Every page of the tables, up to the most a source keeps.
+  // Every page of the tables; with more than a source keeps, the ones edited last of all tables.
   const listed = new Map<string, { page: Page; table: Table; listedAt: number }>();
   let capped = false;
+  let seen = 0;
+  const trim = () => {
+    const kept = [...listed].sort(([, a], [, b]) => editedAt(b.page).localeCompare(editedAt(a.page)));
+    for (const [id, { table }] of kept.slice(tuning.maxPages)) {
+      listed.delete(id);
+      cut.add(table.databaseId);
+    }
+    capped = true;
+  };
+  const enough = () => seen >= MAX_LISTED * tuning.maxPages;
   for (const table of tables) {
-    if (capped) {
+    if (enough()) {
       cut.add(table.databaseId);
       continue;
     }
@@ -353,20 +370,24 @@ async function readNotion(context: AdapterContext, deadline: number, stop: Abort
         for (const page of pagesOf(list, table)) {
           const id = notionIdOf(page.id) ?? page.id;
           if (listed.has(id)) continue;
-          if (listed.size >= tuning.maxPages) {
-            capped = true;
-            break;
-          }
           listed.set(id, { page, table, listedAt });
+          seen += 1;
         }
-        cursor = list.has_more && !capped ? list.next_cursor : null;
+        // Memory holds a fifth more than a source keeps.
+        if (listed.size > tuning.maxPages * 1.2) trim();
+        cursor = list.has_more ? list.next_cursor : null;
+        if (cursor && enough()) {
+          cut.add(table.databaseId);
+          capped = true;
+          cursor = null;
+        }
       } while (cursor);
-      if (capped) cut.add(table.databaseId);
     } catch (error) {
       failed(error);
       complete.delete(table.databaseId);
     }
   }
+  if (listed.size > tuning.maxPages) trim();
 
   const stored = await storedItems(db, source.id);
   const listedDatabases = new Set(tables.map((table) => table.databaseId));
@@ -423,11 +444,10 @@ async function readNotion(context: AdapterContext, deadline: number, stop: Abort
 
   // The pages that are new or changed, the last edited first; pages whose content failed before last.
   const known = new Map(stored.filter((item) => item.type === "page").map((item) => [item.externalId, item]));
-  const edited = (page: Page) => page.last_edited_time ?? "";
   const changed = [...listed]
     .filter(([id, { page, table }]) => needsRead(known.get(id), page, table))
     .map(([id, entry]) => ({ ...entry, retry: known.get(id)?.metadata.unread === true }))
-    .sort((a, b) => Number(a.retry) - Number(b.retry) || edited(b.page).localeCompare(edited(a.page)));
+    .sort((a, b) => Number(a.retry) - Number(b.retry) || editedAt(b.page).localeCompare(editedAt(a.page)));
   let read = 0;
   let unread = 0;
   let failedInRow = 0;
@@ -494,7 +514,7 @@ export function syncMessage(result: SyncResult): string {
       ? `More than ${MAX_SHARED_NOTION_DATABASES} databases are shared with the integration: Connector reads the ${MAX_SHARED_NOTION_DATABASES} edited last`
       : null,
     result.capped
-      ? `There are more pages: Connector keeps ${tuning.maxPages.toLocaleString("en-US")} of them`
+      ? `There are more pages: Connector keeps the ${tuning.maxPages.toLocaleString("en-US")} edited last`
       : null,
     result.unread > 0
       ? `Notion did not give the content of ${pages(result.unread)}: Connector reads ${result.unread === 1 ? "it" : "them"} again next time`
