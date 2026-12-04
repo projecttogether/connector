@@ -1116,6 +1116,9 @@ async function readPeople(context: AdapterContext): Promise<Person[]> {
   return people;
 }
 
+/** The most people one name in a filter may stand for. */
+const MAX_PEOPLE_NAMED = 10;
+
 /** A Notion user ID as it is; a name as everyone called so, else everyone whose name contains it. */
 async function peopleNamed(context: AdapterContext, name: string): Promise<string[]> {
   const id = notionIdOf(name);
@@ -1135,7 +1138,12 @@ async function peopleNamed(context: AdapterContext, name: string): Promise<strin
   const found =
     exact.length > 0 ? exact : people.filter((person) => person.name.toLowerCase().includes(lowered));
   if (found.length === 0) throw new InvalidQuery(`Notion has no one named “${name}”`);
-  return found.slice(0, 10).map((person) => person.id);
+  // Leaving some out would answer wrongly, above all for not_contains.
+  if (found.length > MAX_PEOPLE_NAMED)
+    throw new InvalidQuery(
+      `More than ${MAX_PEOPLE_NAMED} people match “${name}”: use a full name or a Notion user ID`,
+    );
+  return found.map((person) => person.id);
 }
 
 /** The longest text of one field of a row. */

@@ -354,6 +354,12 @@ function answer(req: FakeRequest) {
           { object: "user", id: "u1", name: "Rita Reader", type: "person" },
           { object: "user", id: "u2", name: "Ravi Reader", type: "person" },
           { object: "user", id: "u3", name: null, type: "bot" },
+          ...Array.from({ length: 11 }, (_, index) => ({
+            object: "user",
+            id: `s${index + 1}`,
+            name: `Sam Smith ${index + 1}`,
+            type: "person",
+          })),
         ],
         has_more: false,
         next_cursor: null,
@@ -1022,6 +1028,10 @@ describe("Notion", () => {
     );
     peopleRefused = false;
     await refused([{ field: "Owner", op: "contains", value: "Nobody" }], "Notion has no one named “Nobody”");
+    await refused(
+      [{ field: "Owner", op: "not_contains", value: "Smith" }],
+      "More than 10 people match “Smith”: use a full name or a Notion user ID",
+    );
     // What only Notion finds invalid is the caller's mistake too.
     const cursor = await request("POST", `${itemPath(`notion:database:${TABLE[WIKI]}`)}/rows`, {
       token,
@@ -1035,7 +1045,7 @@ describe("Notion", () => {
     // Notion gave no pages, and the source answered each time.
     expect(queries).toHaveLength(0);
     const logged = await getDb().select().from(activity);
-    expect(logged).toHaveLength(9);
+    expect(logged).toHaveLength(10);
     expect(logged.every((entry) => entry.sources.every((source) => source.ok))).toBe(true);
     const sources = await request("GET", "/api/v1/sources", { userId: rita.id });
     expect(sources.body.items[0].state).not.toBe("failing");
