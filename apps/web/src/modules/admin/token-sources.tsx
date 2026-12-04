@@ -132,7 +132,7 @@ export function TokenSourcesDialog(props: {
   const general = otherError(update.error, ["sourceIds"]);
   return (
     <Dialog open onOpenChange={(open) => !open && !update.isPending && props.onClose()}>
-      <DialogContent>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
         <form
           className="grid gap-4"
           onSubmit={(event) => {

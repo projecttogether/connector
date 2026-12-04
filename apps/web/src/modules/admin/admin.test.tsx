@@ -674,8 +674,16 @@ describe("admin service tokens", () => {
   it("connects the Support Agent with a token for the sources chosen in the guide", async () => {
     let posted: unknown;
     let tokens: ServiceToken[] = [];
+    let sourceList = [handbook, { ...logbook, serviceAccess: true }, notion];
     routeFetch({
-      "GET /api/v1/admin/sources": { items: [handbook, { ...logbook, serviceAccess: true }, notion] },
+      "GET /api/v1/admin/sources": () => ({ items: sourceList }),
+      [`PATCH /api/v1/admin/sources/${logbook.id}`]: (init?: RequestInit) => {
+        const update = JSON.parse(String(init?.body)) as { serviceAccess: boolean };
+        sourceList = sourceList.map((source) =>
+          source.id === logbook.id ? { ...source, ...update } : source,
+        );
+        return sourceList.find((source) => source.id === logbook.id);
+      },
       "GET /api/v1/admin/service-tokens": () => ({ items: tokens }),
       "POST /api/v1/admin/service-tokens": (init?: RequestInit) => {
         posted = JSON.parse(String(init?.body));
@@ -696,9 +704,13 @@ describe("admin service tokens", () => {
     expect(create).toBeDisabled();
     expect(screen.queryByRole("checkbox", { name: "Notion" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "Logbook" }));
+    await user.click(screen.getByRole("checkbox", { name: "Handbook" }));
+    // Closed to bots in step 1 after it was ticked: it leaves the choice.
+    await user.click(screen.getByRole("switch", { name: "Logbook: bots may read it" }));
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Logbook" })).not.toBeInTheDocument());
     await user.click(create);
     expect(await screen.findByTestId("guide-token")).toHaveValue("cn_svc_guide_secret");
-    expect(posted).toEqual({ name: "Support Agent", expiresInDays: 365, sourceIds: [logbook.id] });
+    expect(posted).toEqual({ name: "Support Agent", expiresInDays: 365, sourceIds: [handbook.id] });
   });
 });
 

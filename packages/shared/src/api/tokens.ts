@@ -56,7 +56,7 @@ export const serviceTokenCreatedSchema = serviceTokenSchema.extend({ secret: z.s
 const tokenSourceIdsSchema = z
   .array(idSchema, { error: "Choose at least one source" })
   .min(1, "Choose at least one source")
-  .max(100)
+  .max(1000)
   .transform((ids) => [...new Set(ids)]);
 
 export const serviceTokenCreateSchema = tokenCreateSchema.extend({ sourceIds: tokenSourceIdsSchema });

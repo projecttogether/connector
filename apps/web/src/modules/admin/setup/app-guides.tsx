@@ -249,6 +249,8 @@ export function SupportAgentGuide() {
   if (sources.isError || !sources.data)
     return <ErrorState error={sources.error} onRetry={() => void sources.refetch()} />;
   const enabled = sources.data.items.filter((source) => source.enabled);
+  // A source closed to bots in step 1 after it was ticked leaves the choice.
+  const picked = chosen.filter((id) => enabled.some((source) => source.id === id && source.serviceAccess));
   return (
     <div className="space-y-4">
       <GuideStep
@@ -288,12 +290,12 @@ export function SupportAgentGuide() {
         existing={t("serviceTokenExisting", { count: token.items.length })}
         createLabel={t("createServiceToken")}
         token={token}
-        onCreate={() => token.create(chosen)}
-        ready={chosen.length > 0}
+        onCreate={() => token.create(picked)}
+        ready={picked.length > 0}
       >
         <TokenSourcesField
           sources={enabled}
-          value={chosen}
+          value={picked}
           onChange={setChosen}
           error={fieldError(token.error, "sourceIds")}
           disabled={token.creating}

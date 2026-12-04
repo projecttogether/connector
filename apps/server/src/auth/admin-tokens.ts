@@ -190,8 +190,7 @@ export async function updateServiceToken(
     if (added.length > 0) {
       await tx
         .insert(serviceTokenSources)
-        .values(added.map((source) => ({ credentialId: id, sourceId: source.id })))
-        .onConflictDoNothing();
+        .values(added.map((source) => ({ credentialId: id, sourceId: source.id })));
     }
     const changes = [
       added.length > 0 ? `added ${names(added)}` : null,
