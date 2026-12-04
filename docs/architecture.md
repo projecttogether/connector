@@ -178,15 +178,18 @@ request.
   databases, and with `allShared` of the databases Notion's search finds
   (one request per hundred tables, up to 20 databases), is asked for pages
   whose title or text properties contain every search word; tables whose
-  name matches come along as `database` items. The tables and their fields
-  (and, for filters by person, the workspace's people) are kept in memory
-  for five minutes, keyed by the source's `updated_at`.
+  name matches come along as `database` items when Notion answered for
+  them. The tables and their fields (and, for filters by person, the
+  workspace's people) are kept in memory for five minutes, keyed by the
+  source's `updated_at`.
 - **Rows** (`queryRows`, `POST /items/<id>/rows`): adapters with
   databases (`rows`, Notion) turn the filters and sorts into the app's
   query against the table's fields. A query that does not fit the table is
   answered as invalid (422), not as the source's failure, so a wrong
-  filter does not make the source look failing; the activity log keeps the
-  filters like a search's words.
+  filter does not make the source look failing; before refusing it,
+  Connector reads the table from Notion again (a field may be new, or the
+  table no longer shared), and a query Notion refuses (HTTP 400) is
+  invalid too. The activity log keeps the filters like a search's words.
 - **Index search** (`index-store.ts`): `websearch_to_tsquery` in each
   `SEARCH_LANGUAGES` configuration plus `simple`, ranked with `ts_rank`; an
   exact reference (`LB-12`) ranks first; snippets from `ts_headline` with

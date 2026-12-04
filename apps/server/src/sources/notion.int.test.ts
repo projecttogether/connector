@@ -143,6 +143,11 @@ const filler = (index: number) => {
   const hex = index.toString(16).padStart(12, "0");
   return { database: `f0000000-0000-4000-8000-${hex}`, table: `e0000000-0000-4000-8000-${hex}` };
 };
+/** Wiki has a second table, edited long before every other shared table. */
+let wikiArchive = false;
+const WIKI_ARCHIVE = "aaaaaaaa-0000-4000-8000-0000000000ef";
+/** Tables Notion stopped sharing with the integration after Connector read them. */
+const revoked = new Set<string>();
 /** Notion's search answers at most this many results at once. */
 const SEARCH_PAGE = 10;
 /** The integration may not read the workspace's people. */
@@ -246,6 +251,16 @@ function sharedSources() {
         id: "aaaaaaaa-0000-4000-8000-0000000000ee",
         parent: { type: "data_source_id", data_source_id: TABLE[PROJECTS]! } as never,
       },
+      ...(wikiArchive
+        ? [
+            {
+              ...dataSourceJson(WIKI),
+              id: WIKI_ARCHIVE,
+              title: text("Wiki archive"),
+              last_edited_time: daysAgo(400),
+            },
+          ]
+        : []),
     ])
     .sort((a, b) => b.last_edited_time.localeCompare(a.last_edited_time));
 }
@@ -348,11 +363,32 @@ function answer(req: FakeRequest) {
     ? (Object.keys(TABLE).find((id) => TABLE[id] === match![1]) ??
       (match[1]!.startsWith("e0000000") ? match[1]!.replace(/^e/, "f") : undefined))
     : undefined;
+  if (match && revoked.has(match[1]!)) {
+    return {
+      status: 404,
+      json: {
+        object: "error",
+        status: 404,
+        code: "object_not_found",
+        message: "Could not find data source.",
+      },
+    };
+  }
   if (match && database && !match[2]) {
     return { delayMs: metadataDelayMs, json: dataSourceJson(database) };
   }
   if (match && database && req.method === "POST") {
     const body = JSON.parse(req.body) as Record<string, unknown>;
+    if (body.start_cursor !== undefined && !/^\d+$/.test(String(body.start_cursor)))
+      return {
+        status: 400,
+        json: {
+          object: "error",
+          status: 400,
+          code: "validation_error",
+          message: "start_cursor is not valid.",
+        },
+      };
     queries.push({ table: match[1]!, body, at: Date.now() });
     const results = PAGES.filter(
       (page) =>
@@ -428,6 +464,8 @@ describe("Notion", () => {
     queries.length = 0;
     metadataDelayMs = 0;
     fillers = 0;
+    wikiArchive = false;
+    revoked.clear();
     peopleRefused = false;
     notion.requests.length = 0;
   });
@@ -762,17 +800,19 @@ describe("Notion", () => {
   });
 
   it("searches the shared databases edited last when more are shared, and says so", async () => {
-    fillers = 20;
+    fillers = 25;
+    wikiArchive = true;
     const source = await connectShared();
     const admin = await createUser({ isAdmin: true });
     const check = await request("POST", `/api/v1/admin/sources/${source.id}/check`, { userId: admin.id });
     expect(check.body.ok).toBe(true);
     expect(check.body.message).toBe(
-      "Reached Notion; searching Meeting notes, Wiki, Salaries, Projects, Partners, Events, Filler 1, Filler 2 and 12 more. More than 20 databases are shared with the integration: Connector searches the 20 edited last",
+      "Reached Notion; searching Meeting notes, Wiki, Salaries, Projects, Partners, Events, Filler 1, Filler 2 and 13 more. More than 20 databases are shared with the integration: Connector searches the 20 edited last",
     );
-    // Notion answered ten tables at a time: Connector read on until it had 20 databases.
+    // Notion answered ten tables at a time: Connector read every part, and kept Wiki's
+    // archive, found after the 21st database (the 13th name above).
     expect(searches().map((req) => (JSON.parse(req.body) as { start_cursor?: string }).start_cursor)).toEqual(
-      [undefined, "10", "20"],
+      [undefined, "10", "20", "30"],
     );
   });
 
@@ -961,6 +1001,10 @@ describe("Notion", () => {
       [{ field: "created_time", op: "after", value: "last week" }],
       "created_time takes a date, e.g. 2026-11-30",
     );
+    await refused(
+      [{ field: "created_time", op: "after", value: "2026-02-31" }],
+      "created_time takes a date, e.g. 2026-11-30",
+    );
     await refused([{ field: "Summary", op: "contains" }], "Give a value to compare Summary with");
     // People's names come from Notion, if it gives them to the integration (kept for a while when it does).
     peopleRefused = true;
@@ -970,10 +1014,20 @@ describe("Notion", () => {
     );
     peopleRefused = false;
     await refused([{ field: "Owner", op: "contains", value: "Nobody" }], "Notion has no one named “Nobody”");
-    // Notion was not asked for pages, and the source answered each time.
+    // What only Notion finds invalid is the caller's mistake too.
+    const cursor = await request("POST", `${itemPath(`notion:database:${TABLE[WIKI]}`)}/rows`, {
+      token,
+      body: { cursor: "made-up" },
+    });
+    expect(cursor.status).toBe(422);
+    expect(cursor.body.error).toEqual({
+      code: "invalid_query",
+      message: "Notion answered HTTP 400: start_cursor is not valid.",
+    });
+    // Notion gave no pages, and the source answered each time.
     expect(queries).toHaveLength(0);
     const logged = await getDb().select().from(activity);
-    expect(logged).toHaveLength(7);
+    expect(logged).toHaveLength(9);
     expect(logged.every((entry) => entry.sources.every((source) => source.ok))).toBe(true);
     const sources = await request("GET", "/api/v1/sources", { userId: rita.id });
     expect(sources.body.items[0].state).not.toBe("failing");
@@ -999,6 +1053,25 @@ describe("Notion", () => {
     });
     expect(bad.status).toBe(422);
     expect(Object.keys(bad.body.error.fields)).toEqual(["filters.0.op", "limit"]);
+  });
+
+  it("stops showing a database Notion no longer shares, though Connector read it minutes ago", async () => {
+    await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
+    const rita = await createUser();
+    const databases = async () =>
+      (await request("GET", "/api/v1/search?q=meeting%20notes", { userId: rita.id })).body.results
+        .filter((result: { type: string }) => result.type === "database")
+        .map((result: { id: string }) => result.id);
+    expect(await databases()).toEqual([`notion:database:${TABLE[MEETINGS]}`]);
+    revoked.add(TABLE[MEETINGS]!);
+    expect(await databases()).toEqual([]);
+    const rows = (body: unknown) =>
+      request("POST", `${itemPath(`notion:database:${TABLE[MEETINGS]}`)}/rows`, { userId: rita.id, body });
+    expect((await rows({})).status).toBe(404);
+    // Connector asks Notion before it names the fields it read minutes ago.
+    expect((await rows({ filters: [{ field: "Stage", op: "is_empty" }] })).status).toBe(404);
+    const sources = await request("GET", "/api/v1/sources", { userId: rita.id });
+    expect(sources.body.items[0].state).not.toBe("failing");
   });
 
   it("gives agents a database's rows with query_database", async () => {

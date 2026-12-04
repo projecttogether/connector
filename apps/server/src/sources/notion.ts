@@ -267,9 +267,9 @@ type Shared = { tables: Table[]; more: boolean };
 /**
  * The tables Notion shares with the integration, from its search for data
  * sources, edited last first: those of at most MAX_SHARED_NOTION_DATABASES
- * databases. Its answers describe each table in full, so one request reads
- * a hundred. Tables in the trash and tables outside a database (synced
- * from other apps) do not count.
+ * databases, also their tables found further on. Its answers describe each
+ * table in full, so one request reads a hundred. Tables in the trash and
+ * tables outside a database (synced from other apps) do not count.
  */
 async function readSharedTables(context: AdapterContext, authority: NotionAuthority): Promise<Shared> {
   const databases = new Set<string>();
@@ -299,7 +299,7 @@ async function readSharedTables(context: AdapterContext, authority: NotionAuthor
       tables.push(tableOf(source.data, { databaseId, name, authority, url: null }));
     }
     cursor = list.has_more ? list.next_cursor : null;
-    if (!cursor || more) break;
+    if (!cursor) break;
   }
   return { tables, more };
 }
@@ -413,6 +413,17 @@ async function findTable(context: AdapterContext, externalId: string): Promise<T
   return ofDatabase.length === 1 ? ofDatabase[0]! : null;
 }
 
+/** The table as Notion describes it now; null when Notion no longer shares it. */
+async function liveTable(context: AdapterContext, table: Table): Promise<Table | null> {
+  try {
+    const source = await notion(context, `data_sources/${encodeURIComponent(table.id)}`, dataSourceSchema);
+    return source.in_trash ? null : tableOf(source, table);
+  } catch (error) {
+    if (error instanceof SourceError && error.kind === "not_found") return null;
+    throw error;
+  }
+}
+
 /** The search words: quoted phrases stay whole; common words go unless nothing else is left. */
 export function termsOf(query: string): string[] {
   const terms: string[] = [];
@@ -468,7 +479,7 @@ async function queryTables(
   bodyOf: (table: Table) => Record<string, unknown> | null,
   /** When the search began: reading the tables may have used some of its time. */
   started: number,
-): Promise<{ page: Page; table: Table }[]> {
+): Promise<{ found: { page: Page; table: Table }[]; answered: Set<string> }> {
   const asked = tables.flatMap((table) => {
     const body = bodyOf(table);
     return body ? [{ table, body }] : [];
@@ -487,14 +498,18 @@ async function queryTables(
     }),
   );
   const found: { page: Page; table: Table }[] = [];
+  /** IDs of the tables Notion answered for. */
+  const answered = new Set<string>();
   let failure: SourceError | null = null;
-  for (const result of settled) {
-    if (result.status === "fulfilled") found.push(...result.value);
-    else if (result.reason instanceof SourceError) failure ??= result.reason;
+  for (const [index, result] of settled.entries()) {
+    if (result.status === "fulfilled") {
+      found.push(...result.value);
+      answered.add(asked[index]!.table.id);
+    } else if (result.reason instanceof SourceError) failure ??= result.reason;
     else throw result.reason;
   }
   if (failure && settled.every((result) => result.status === "rejected")) throw failure;
-  return found;
+  return { found, answered };
 }
 
 /** In Notion's trash, or archived. */
@@ -935,6 +950,12 @@ function formulaResult(filter: RowFilter): FormulaResult {
 /** A day (2026-11-30) or a moment (2026-11-30T09:00:00Z) as Notion takes it. */
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 
+/** In that form, and a day the calendar has (not 2026-02-31). */
+const isDate = (text: string) =>
+  ISO_DATE.test(text) &&
+  !Number.isNaN(Date.parse(text)) &&
+  new Date(Date.parse(text.slice(0, 10))).toISOString().startsWith(text.slice(0, 10));
+
 const listed = (names: string[], most = 30) =>
   names.length > most ? `${names.slice(0, most).join(", ")}, …` : names.join(", ");
 
@@ -988,7 +1009,7 @@ async function operandOf(
     case "date":
     case "created_time":
     case "last_edited_time":
-      if (!ISO_DATE.test(text)) throw new InvalidQuery(`${field.name} takes a date, e.g. 2026-11-30`);
+      if (!isDate(text)) throw new InvalidQuery(`${field.name} takes a date, e.g. 2026-11-30`);
       return text;
     case "select":
     case "status":
@@ -1301,7 +1322,7 @@ export const notionAdapter: Adapter = {
     const tables = await usableTables(context);
     const terms = termsOf(query);
     const pageSize = Math.min(100, Math.max(20, limit * 2));
-    const found = await queryTables(
+    const { found, answered } = await queryTables(
       context,
       tables,
       (table) =>
@@ -1310,9 +1331,11 @@ export const notionAdapter: Adapter = {
           : null,
       started,
     );
-    // Tables whose name matches come along: agents list their rows. At the same score, a table first.
+    // Tables whose name matches come along, when Notion answered for them now: agents list their
+    // rows. At the same score, a table first.
     const ranked = [
       ...tables
+        .filter((table) => answered.has(table.id))
         .map((table) => ({ hit: tableHit(table, config), score: titleScore(table.name, terms) + 0.5 }))
         .filter((entry) => entry.score >= 1.5)
         .sort((a, b) => b.score - a.score)
@@ -1338,7 +1361,7 @@ export const notionAdapter: Adapter = {
     const started = Date.now();
     const config = notionConfig(context);
     const tables = await usableTables(context);
-    const found = await queryTables(
+    const { found } = await queryTables(
       context,
       tables,
       () => ({
@@ -1357,16 +1380,35 @@ export const notionAdapter: Adapter = {
   async rows(context, type, externalId, query) {
     if (type !== "database") return null;
     const config = notionConfig(context);
-    const table = await findTable(context, externalId);
+    let table = await findTable(context, externalId);
     if (!table) return null;
+    const people = (name: string) => peopleNamed(context, name);
     let body: Record<string, unknown>;
     try {
-      body = await queryBody(table, query, (name) => peopleNamed(context, name));
+      body = await queryBody(table, query, people);
     } catch (error) {
-      if (error instanceof InvalidQuery) return { ok: false, invalid: error.message };
+      if (!(error instanceof InvalidQuery)) throw error;
+      // Connector read the table minutes ago: before refusing, ask Notion whether it is still
+      // shared and how it looks now (a field may be new).
+      table = await liveTable(context, table);
+      if (!table) return null;
+      try {
+        body = await queryBody(table, query, people);
+      } catch (again) {
+        if (again instanceof InvalidQuery) return { ok: false, invalid: again.message };
+        throw again;
+      }
+    }
+    let list: List;
+    try {
+      list = await queryTable(context, table, body);
+    } catch (error) {
+      if (!(error instanceof SourceError)) throw error;
+      if (error.kind === "not_found") return null;
+      // Notion found the query invalid (a cursor it did not give, a choice removed just now).
+      if (error.kind === "rejected") return { ok: false, invalid: error.message };
       throw error;
     }
-    const list = await queryTable(context, table, body);
     return {
       ok: true,
       database: { title: table.name, url: tableUrl(table, config), authority: table.authority },
