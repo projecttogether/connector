@@ -31,10 +31,19 @@ describe("Notion IDs", () => {
   it("checks a source's databases: at least one, each once, with its level", () => {
     expect(notionConfigSchema.parse({ databases: [{ id: ID }] })).toEqual({
       baseUrl: "https://www.notion.so",
+      allShared: false,
+      sharedAuthority: "knowledge",
       databases: [{ id: ID, authority: "knowledge" }],
       apiUrl: "https://api.notion.com",
     });
     expect(notionConfigSchema.safeParse({ databases: [] }).success).toBe(false);
+    // Finding the shared databases needs none named; a named one keeps its level.
+    expect(notionConfigSchema.parse({ allShared: true, sharedAuthority: "record" })).toMatchObject({
+      allShared: true,
+      sharedAuthority: "record",
+      databases: [],
+    });
+    expect(notionConfigSchema.safeParse({ allShared: true, sharedAuthority: "rules" }).success).toBe(false);
     expect(
       notionConfigSchema.safeParse({ databases: [{ id: ID }, { id: ID.replaceAll("-", "") }] }).success,
     ).toBe(false);

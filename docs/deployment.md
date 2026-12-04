@@ -207,8 +207,13 @@ optional:
 ```
 
 A Notion source's `databases` take each database's link or ID and a level
-(`knowledge`, `history`, `record` or `library`); `apiUrl` (Notion's API,
-`https://api.notion.com`) changes only for a proxy.
+(`knowledge`, `history`, `record` or `library`). With `"allShared": true`
+it also searches every database shared with the integration, at
+`sharedAuthority` (`knowledge` by default), and `databases` may be empty:
+there it lists only the databases with a level of their own, e.g.
+`{ "allShared": true, "sharedAuthority": "knowledge", "databases": [{ "id": "<meeting notes>", "authority": "history" }] }`.
+`apiUrl` (Notion's API, `https://api.notion.com`) changes only for a
+proxy.
 
 ```json
 {

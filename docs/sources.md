@@ -13,7 +13,7 @@ does the same without a browser
 | Logbook           | Decisions, updates, learnings                              | Its webhook; Connector keeps a search index                           |
 | Library           | Studies, reports, articles with source notes               | Its webhook; Connector keeps a search index                           |
 | CRM               | Contacts, organizations, deals, events, meetings, segments | Live, through its API (API key)                                       |
-| Notion            | Pages of the databases an admin chose                      | Live, through its API (integration secret)                            |
+| Notion            | Databases and their pages, chosen or all shared            | Live, through its API (integration secret)                            |
 | IT Knowledge Base | Tools, access, devices, security, onboarding, IT policies  | Its webhook after each build; Connector keeps a search index          |
 
 Live sources answer at every request, so nothing is copied and nothing
@@ -203,9 +203,10 @@ rules.
 
 ## Notion
 
-One Notion source searches several databases of a workspace, up to 10,
-each at its own level in the source order. Connect another Notion source
-for databases that other groups may use.
+One Notion source searches several databases of a workspace, each at its
+own level in the source order: the databases an admin names (up to 10),
+or every database shared with its integration. Connect another Notion
+source for databases that other groups may use.
 
 1. In Notion, a workspace owner opens
    [Integrations](https://www.notion.so/profile/integrations) and creates
@@ -226,11 +227,21 @@ for databases that other groups may use.
    names them; a database that is not shared with the integration fails
    the test with its ID.
 
+Instead of naming each database, turn on _Every database shared with the
+integration_ and choose their level. Connector then finds the databases
+with Notion's search, also the ones shared later (within five minutes):
+up to 20, the ones edited last; the test names them and says when more
+are shared. Databases still named in the list keep their own level, e.g.
+meeting notes as _Logbook history_ while the rest are _Knowledge base_.
+Sharing a database with the integration in Notion then opens it to
+everyone the source is open to: share only what all of them may read.
+
 Connector shows only pages of these databases, even when the integration
-sees more: pages in other databases, pages inside a database's page and
-pages in the trash are not found. Notion's own sharing does not reach
-Connector (one integration reads for everyone), so set _Access groups_ to
-who may read the databases in Notion.
+sees more: pages in other databases (and, when the databases are named,
+in databases not named), pages inside a database's page and pages in the
+trash are not found. Notion's own sharing does not reach Connector (one
+integration reads for everyone), so set _Access groups_ to who may read
+the databases in Notion.
 
 Notion's API cannot search the text of pages. Connector asks each
 database's tables (data sources) for pages whose title or text properties
@@ -242,11 +253,26 @@ mentions and dates become plain text and links); recent changes are the
 pages edited since the date. A status property becomes the result's
 status.
 
+Each database is an item too (`notion:database:<id>`; a database with
+several tables, or data sources, has one per table). Search finds it when
+its name matches. Reading it gives its fields, with the options of
+selects and statuses, and the 25 pages edited last as a table. Its rows
+are its pages: agents list them with `query_database` (and the API with
+`POST /api/v1/items/<id>/rows`), filtered by its fields (e.g. _Status
+equals In progress_, _Date on_or_after 2026-11-01_, _Owner contains
+Rita_), sorted, and 25 at a time by default, up to 100. A filter by
+person needs the integration's capability _Read user information
+without email addresses_: Connector looks the name up among the
+workspace's people and keeps the list in memory for five minutes. A
+field the database does not have, an option it does not offer or a value
+the field cannot take is the caller's mistake: the answer says what
+fits, and the source stays _Working_.
+
 Notion allows about three table queries a second per integration, so a
 search asks three tables at once and the rest a third of a second apart: a
 long list of databases makes searches slower. A database that does not
 answer in time is left out; the source fails only when none answers.
-Connector keeps the databases' tables and property names, never pages, in
+Connector keeps the databases' tables and their fields, never pages, in
 memory for five minutes; any change to the source reads them again.
 
 ## IT Knowledge Base

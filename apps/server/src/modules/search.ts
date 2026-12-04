@@ -3,6 +3,7 @@ import {
   contextRequestSchema,
   knowledgeSearchSchema,
   recentQuerySchema,
+  rowQuerySchema,
   searchQuerySchema,
   HIGHLIGHT_END,
   HIGHLIGHT_START,
@@ -13,7 +14,14 @@ import { MAX_KNOWLEDGE_TEXT } from "@connector/shared/limits";
 import { getDb } from "../db/client";
 import type { AppEnv } from "../http/env";
 import { jsonBody, queryOf, requirePrincipal, requireUser } from "../http/middleware";
-import { buildContext, fetchItem, federatedSearch, logActivity, recentChanges } from "../search/federate";
+import {
+  buildContext,
+  fetchItem,
+  federatedSearch,
+  logActivity,
+  queryRows,
+  recentChanges,
+} from "../search/federate";
 import { findColleagues } from "../directory/people";
 import { sourceSummaries } from "../sources/service";
 
@@ -34,6 +42,12 @@ router.get("/sources", async (c) => {
 router.get("/search", async (c) => {
   const principal = requirePrincipal(c);
   return c.json(await federatedSearch(getDb(), principal, queryOf(c, searchQuerySchema)));
+});
+
+// A database's rows (Notion), filtered and sorted: the ID is the path up to `/rows`.
+router.post("/items/:id{.+}/rows", async (c) => {
+  const principal = requirePrincipal(c);
+  return c.json(await queryRows(getDb(), principal, c.req.param("id"), await jsonBody(c, rowQuerySchema)));
 });
 
 // IDs contain colons (`handbook:page:…`); the rest of the path is the ID.

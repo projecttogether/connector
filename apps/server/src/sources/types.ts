@@ -1,5 +1,5 @@
 import type { Authority, SourceKind } from "@connector/shared/sources";
-import type { Item, SearchResult } from "@connector/shared/api/search";
+import type { Field, Item, Row, RowQuery, SearchResult } from "@connector/shared/api/search";
 import type { Db } from "../db/client";
 import type { sources } from "../db/schema";
 import type { Principal } from "../auth/principal";
@@ -11,6 +11,24 @@ export type Hit = Omit<SearchResult, "source" | "id"> & { type: string; external
 
 /** A fetched item before Connector adds the source. */
 export type FetchedItem = Omit<Item, "source" | "id"> & { type: string; externalId: string };
+
+/** A row of a database before Connector adds the source. */
+export type RowHit = Omit<Row, "id"> & { type: string; externalId: string };
+
+/**
+ * Rows of a database item, or why the query does not fit the database (a
+ * field it does not have, a value a field cannot take): the caller's
+ * mistake, not the source's failure.
+ */
+export type RowsAnswer =
+  | {
+      ok: true;
+      database: { title: string; url: string; authority: Authority };
+      fields: Field[];
+      rows: RowHit[];
+      next: string | null;
+    }
+  | { ok: false; invalid: string };
 
 /** What an adapter gets for one request. */
 export type AdapterContext = {
@@ -36,6 +54,13 @@ export type Adapter = {
   fetch(context: AdapterContext, type: string, externalId: string): Promise<FetchedItem | null>;
   /** What changed since `since`, newest first. */
   recent(context: AdapterContext, since: Date, limit: number): Promise<Hit[]>;
+  /** Kinds with databases (Notion): a database item's rows; null when there is no such database. */
+  rows?(
+    context: AdapterContext,
+    type: string,
+    externalId: string,
+    query: RowQuery,
+  ): Promise<RowsAnswer | null>;
 };
 
 /**
