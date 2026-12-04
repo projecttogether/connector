@@ -209,9 +209,16 @@ export async function readTables(context: AdapterContext, database: NotionDataba
     throw error;
   }
   const name = plain(found.title).trim() || "Untitled";
-  return Promise.all(
-    found.data_sources.map(async (entry): Promise<Table> => {
-      const source = await notion(context, `data_sources/${encodeURIComponent(entry.id)}`, dataSourceSchema);
+  const tables = await Promise.all(
+    found.data_sources.map(async (entry): Promise<Table | null> => {
+      let source: z.infer<typeof dataSourceSchema>;
+      try {
+        source = await notion(context, `data_sources/${encodeURIComponent(entry.id)}`, dataSourceSchema);
+      } catch (error) {
+        // A table Notion no longer has: the database keeps its others.
+        if (error instanceof SourceError && error.kind === "not_found") return null;
+        throw error;
+      }
       const tableName = entry.name?.trim() || plain(source.title).trim();
       return tableOf(source, {
         databaseId: database.id,
@@ -221,6 +228,7 @@ export async function readTables(context: AdapterContext, database: NotionDataba
       });
     }),
   );
+  return tables.filter((table) => table !== null);
 }
 
 /** The databases shared with the integration: their tables, and whether more were left out. */

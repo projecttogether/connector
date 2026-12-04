@@ -382,11 +382,16 @@ async function readNotion(context: AdapterContext, deadline: number, stop: Abort
   const tableIds = new Set(tables.map((table) => notionIdOf(table.id) ?? table.id));
   // A shared table Notion's search left out may still be shared (its search can lag): Notion says.
   const stillShared = new Set<string>();
-  if (settings.allShared && sharedListed && !more) {
+  if (settings.allShared && sharedListed) {
     const absent = stored.filter((item) => {
       const databaseId = textOf(item.metadata.databaseId);
       return (
-        item.type === "database" && databaseId && !named.has(databaseId) && !tableIds.has(item.externalId)
+        item.type === "database" &&
+        databaseId &&
+        !named.has(databaseId) &&
+        !tableIds.has(item.externalId) &&
+        // With more databases shared than Connector reads, those it no longer reads go.
+        (!more || listedDatabases.has(databaseId))
       );
     });
     for (const { externalId: tableId } of absent) {

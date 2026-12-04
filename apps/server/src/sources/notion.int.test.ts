@@ -351,7 +351,10 @@ function answer(req: FakeRequest) {
         object: "database",
         id,
         title: text(TITLES[id]!),
-        data_sources: [{ id: TABLE[id], name: TITLES[id] }],
+        data_sources: [
+          { id: TABLE[id], name: TITLES[id] },
+          ...(id === WIKI && wikiArchive ? [{ id: WIKI_ARCHIVE, name: "Archive" }] : []),
+        ],
       },
     };
   }
@@ -407,7 +410,7 @@ function answer(req: FakeRequest) {
     };
   }
   if (match && database && !match[2]) {
-    const json = dataSourceJson(database);
+    const json = { ...dataSourceJson(database), id: match[1]! };
     const now = moved.get(match[1]!);
     return {
       json: now ? { ...json, parent: { type: "database_id", database_id: now } } : json,
@@ -522,6 +525,11 @@ async function connectShared(
 const itemPath = (id: string) => `/api/v1/items/${encodeURIComponent(id)}`;
 const searches = () => notion.requests.filter((req) => req.path === "/v1/search");
 const markdowns = () => notion.requests.filter((req) => req.path.endsWith("/markdown"));
+/** The tables in Connector's index. */
+const storedTables = async () =>
+  (await getDb().select({ type: items.type, externalId: items.externalId }).from(items))
+    .filter((item) => item.type === "database")
+    .map((item) => item.externalId);
 
 /** The worker's sync of the Notion source, as it is now. */
 async function sync() {
@@ -935,6 +943,18 @@ describe("Notion", () => {
     expect(await syncNotionSources(getDb())).toBe(0);
   });
 
+  it("keeps a database's other tables when Notion no longer has one of them", async () => {
+    wikiArchive = true;
+    await connect([{ id: WIKI }]);
+    await sync();
+    expect(await storedTables()).toContain(WIKI_ARCHIVE);
+    revoked.add(WIKI_ARCHIVE);
+    await sync();
+    const rita = await createUser();
+    expect(await found(rita.id, "travel policy")).toContain(`notion:page:${POLICY}`);
+    expect(await storedTables()).toEqual([TABLE[WIKI]]);
+  });
+
   it("keeps a page whose content Notion does not give with its properties, and reads it again", async () => {
     await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
     broken.add(POLICY);
@@ -973,19 +993,15 @@ describe("Notion", () => {
     await sync();
     const rita = await createUser();
     expect(await found(rita.id, "travel policy")).toContain(`notion:page:${POLICY}`);
-    const tables = async () =>
-      (await getDb().select({ type: items.type, externalId: items.externalId }).from(items))
-        .filter((item) => item.type === "database")
-        .map((item) => item.externalId);
-    expect(await tables()).toContain(WIKI_ARCHIVE);
+    expect(await storedTables()).toContain(WIKI_ARCHIVE);
     // Notion's search lags: it leaves out one of Wiki's tables, then Wiki; both are still shared.
     wikiArchive = false;
     await sync();
-    expect(await tables()).toContain(WIKI_ARCHIVE);
+    expect(await storedTables()).toContain(WIKI_ARCHIVE);
     unlisted.add(WIKI);
     await sync();
     expect(await found(rita.id, "travel policy")).toContain(`notion:page:${POLICY}`);
-    expect(await tables()).toContain(WIKI_ARCHIVE);
+    expect(await storedTables()).toContain(WIKI_ARCHIVE);
     // An answer without databases removes nothing Notion still has.
     for (const database of Object.keys(SHARED_EDITED)) unlisted.add(database);
     await sync();
@@ -1001,7 +1017,7 @@ describe("Notion", () => {
     revoked.add(WIKI_ARCHIVE);
     await sync();
     expect(await found(rita.id, "travel policy")).not.toContain(`notion:page:${POLICY}`);
-    expect(await tables()).not.toContain(WIKI_ARCHIVE);
+    expect(await storedTables()).not.toContain(WIKI_ARCHIVE);
     expect(await found(rita.id, "meeting")).toContain(`notion:page:${MEETING}`);
   });
 
@@ -1185,6 +1201,10 @@ describe("Notion", () => {
       message:
         "Read 4 pages of Meeting notes, Wiki, Salaries, Projects, Partners, Events, Filler 1, Filler 2 and 13 more. More than 20 databases are shared with the integration: Connector reads the 20 edited last",
     });
+    // Notion's search leaves out Wiki's archive, though it is still shared: it stays.
+    wikiArchive = false;
+    await sync();
+    expect(await storedTables()).toContain(WIKI_ARCHIVE);
   });
 
   it("reads pages of shared databases with their database, and none of other databases", async () => {
