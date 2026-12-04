@@ -251,6 +251,28 @@ describe("IT Knowledge Base", () => {
     });
   });
 
+  it("answers a question with the pages that have most of its words, without its common words", async () => {
+    const admin = await createUser({ isAdmin: true, signInGroups: [STAFF] });
+    await connect(admin);
+    for (const page of PAGES) await deliver(changed(page));
+    const staff = await createUser({ signInGroups: [STAFF] });
+    const ids = async (q: string) =>
+      (
+        await request("GET", `/api/v1/search?q=${encodeURIComponent(q)}`, { userId: staff.id })
+      ).body.results.map((result: { id: string }) => result.id);
+    // No page has "printer": the VPN page has the other three words, the others one.
+    const question = await ids("How do I connect a printer to the VPN network?");
+    expect(question[0]).toBe("itkb:page:tool.vpn");
+    expect(question.slice(1).sort()).toEqual([
+      "itkb:page:guideline.old_wifi",
+      "itkb:page:guideline.passwords",
+      "itkb:page:tool.guest_wifi",
+    ]);
+    // A page with every word comes before one with more of the words but not all.
+    expect((await ids("guest wifi visitors"))[0]).toBe("itkb:page:tool.guest_wifi");
+    expect(await ids('"office network"')).toEqual(["itkb:page:tool.vpn"]);
+  });
+
   it("refuses deliveries with another secret or another shape", async () => {
     const admin = await createUser({ isAdmin: true });
     await connect(admin);

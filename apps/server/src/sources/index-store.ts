@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, notInArray, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { HIGHLIGHT_END, HIGHLIGHT_START } from "@connector/shared/api/search";
 import { MAX_ITEM_TEXT, MAX_SNIPPET } from "@connector/shared/limits";
 import type { Authority, SourceKind } from "@connector/shared/sources";
@@ -19,8 +19,8 @@ import {
 } from "./types";
 
 /*
- * The index of webhook sources: what Logbook, Library and the IT Knowledge
- * Base sent, searchable
+ * The index of webhook and synced sources: what Logbook, Library and the IT
+ * Knowledge Base sent, and what Connector read from Notion, searchable
  * with PostgreSQL full-text search in SEARCH_LANGUAGES. Each item says who
  * may see it inside its source (`visibility`); service tokens see only
  * items meant for everyone.
@@ -55,11 +55,69 @@ function searchVector(parts: { text: string; weight: "A" | "B" | "C" }[]): SQL {
   return sql.join(vectors, sql` || `);
 }
 
+/** A text in every search configuration, unweighted. */
+function textVector(text: SQLWrapper): SQL {
+  return sql.join(
+    config().searchConfigs.map((language) => sql`to_tsvector(${language}::regconfig, ${text})`),
+    sql` || `,
+  );
+}
+
 function tsQuery(text: string): SQL {
   return sql.join(
     config().searchConfigs.map((language) => sql`websearch_to_tsquery(${language}::regconfig, ${text})`),
     sql` || `,
   );
+}
+
+/** Most words of a query that count one by one. */
+const MAX_WORDS = 12;
+
+/** The words of a query, without the signs around them; a word with a minus before it (left out) does not count. */
+export function wordsOf(query: string): string[] {
+  const words: string[] = [];
+  for (const part of query.split(/\s+/)) {
+    if (part.startsWith("-")) continue;
+    const word = part.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").slice(0, 100);
+    if (word && !words.some((other) => other.toLowerCase() === word.toLowerCase())) words.push(word);
+  }
+  return words.slice(0, MAX_WORDS);
+}
+
+const textArray = (values: string[]) =>
+  sql`array[${sql.join(
+    values.map((value) => sql`${value}`),
+    sql`, `,
+  )}]::text[]`;
+
+/**
+ * The words that narrow a search: those no search language counts as too
+ * common ("wie", "the"). The `simple` configuration keeps every word, so
+ * without this a question's small words would match almost every item.
+ * None for a query with a quoted phrase.
+ */
+async function searchWords(db: DbOrTx, query: string): Promise<string[]> {
+  // A quoted phrase asks for exactly that: no words one by one.
+  if (query.includes('"')) return [];
+  const words = wordsOf(query);
+  const languages = config().searchConfigs.filter((language) => language !== "simple");
+  if (words.length === 0 || languages.length === 0) return words;
+  const { rows } = await db.execute<{ word: string }>(sql`
+    select word from unnest(${textArray(words)}) with ordinality as w(word, n)
+    where ${sql.join(
+      languages.map((language) => sql`numnode(plainto_tsquery(${language}::regconfig, word)) > 0`),
+      sql` and `,
+    )}
+    order by n`);
+  return rows.map((row) => row.word);
+}
+
+/** One word in every search configuration. */
+function wordQuery(word: string): SQL {
+  return sql`(${sql.join(
+    config().searchConfigs.map((language) => sql`plainto_tsquery(${language}::regconfig, ${word})`),
+    sql` || `,
+  )})`;
 }
 
 /** Title and reference first, then summary and facts, then the whole text. */
@@ -139,6 +197,41 @@ export async function removeItemsExcept(db: DbOrTx, sourceId: string, keep: stri
   return removed.length;
 }
 
+/** What Connector holds of a source, to compare with the app: each item's ID, type, change and storage times, and facts. */
+export function storedItems(db: DbOrTx, sourceId: string) {
+  return db
+    .select({
+      externalId: items.externalId,
+      type: items.type,
+      changedAt: items.changedAt,
+      storedAt: items.updatedAt,
+      metadata: items.metadata,
+    })
+    .from(items)
+    .where(eq(items.sourceId, sourceId));
+}
+
+/** Removes the items of a source with these IDs; returns how many. */
+export async function removeItems(db: DbOrTx, sourceId: string, externalIds: string[]): Promise<number> {
+  let removed = 0;
+  for (let start = 0; start < externalIds.length; start += 1000) {
+    const rows = await db
+      .delete(items)
+      .where(
+        and(eq(items.sourceId, sourceId), inArray(items.externalId, externalIds.slice(start, start + 1000))),
+      )
+      .returning({ id: items.id });
+    removed += rows.length;
+  }
+  return removed;
+}
+
+/** Items whose fact `key` is one of `values` (e.g. Notion's `databaseId`). */
+export function metadataIn(key: string, values: string[]): SQL {
+  if (values.length === 0) return sql`false`;
+  return sql`(${items.metadata} ->> ${key}) = any(${textArray(values)})`;
+}
+
 /** Removes an item; true when Connector had it. */
 export async function removeItem(db: DbOrTx, sourceId: string, externalId: string): Promise<boolean> {
   const removed = await db
@@ -174,21 +267,13 @@ export function visibilityKeys(principal: Principal, teamPrefix: string | null =
 /** Items for everyone, and items meant for every one of `keys` (an audience, e.g. a source's access groups). */
 function visibleToAll(keys: string[]): SQL {
   if (keys.length === 0) return sql`${items.visibility} = 'all'`;
-  const array = sql`array[${sql.join(
-    keys.map((key) => sql`${key}`),
-    sql`, `,
-  )}]::text[]`;
-  return sql`(${items.visibility} = 'all' or ${items.visibilityGroups} @> ${array})`;
+  return sql`(${items.visibility} = 'all' or ${items.visibilityGroups} @> ${textArray(keys)})`;
 }
 
 /** Items for everyone, and items for one of the caller's keys. */
 function visible(keys: string[]): SQL {
   if (keys.length === 0) return sql`${items.visibility} = 'all'`;
-  const array = sql`array[${sql.join(
-    keys.map((key) => sql`${key}`),
-    sql`, `,
-  )}]::text[]`;
-  return sql`(${items.visibility} = 'all' or ${items.visibilityGroups} && ${array})`;
+  return sql`(${items.visibility} = 'all' or ${items.visibilityGroups} && ${textArray(keys)})`;
 }
 
 type Row = typeof items.$inferSelect;
@@ -201,9 +286,10 @@ function snippetOf(text: string) {
 }
 
 /**
- * An index adapter for a webhook kind; `authorityOf` places items in the
- * source order (with the source's settings as they are now); `teamPrefix`
- * reads the team group prefix from the source's settings (Library).
+ * An index adapter for a webhook or synced kind; `authorityOf` places items
+ * in the source order (with the source's settings as they are now);
+ * `teamPrefix` reads the team group prefix from the source's settings
+ * (Library).
  */
 export function indexAdapter(
   kind: SourceKind,
@@ -216,19 +302,32 @@ export function indexAdapter(
      * only items for everyone.
      */
     serviceAudience?: (source: SourceRow) => string[];
+    /**
+     * The items the source's settings cover now (Notion: its databases), so
+     * a change to them applies before the index catches up. Without, all.
+     */
+    scope?: (context: AdapterContext) => SQL;
+    /** The item types recent changes list. Without, all. */
+    recentTypes?: string[];
+    /** A result's text for items whose own text is not searched (Notion's tables); null: the matching words. */
+    snippet?: (row: Row) => string | null;
   } = {},
 ): Adapter {
   const teamPrefix = (config: Record<string, unknown>) => options.teamPrefix?.(config) ?? null;
-  const visibleTo = ({ principal, source, config }: AdapterContext) => {
-    if (principal.kind === "service") return visibleToAll(options.serviceAudience?.(source) ?? []);
-    return visible(visibilityKeys(principal, teamPrefix(config)));
+  const visibleTo = (context: AdapterContext) => {
+    const { principal, source, config } = context;
+    const visibility =
+      principal.kind === "service"
+        ? visibleToAll(options.serviceAudience?.(source) ?? [])
+        : visible(visibilityKeys(principal, teamPrefix(config)));
+    return options.scope ? sql`(${visibility} and ${options.scope(context)})` : visibility;
   };
   const hit = (row: Row, config: Record<string, unknown>, snippet?: string | null): Hit => ({
     type: row.type,
     externalId: row.externalId,
     title: row.ref ? `${row.ref}: ${row.title}` : row.title,
     url: row.url,
-    snippet: snippet ? snippetOf(snippet) : snippetOf(row.summary || row.body),
+    snippet: options.snippet?.(row) ?? (snippet ? snippetOf(snippet) : snippetOf(row.summary || row.body)),
     authority: authorityOf(row, config),
     date: iso(row.changedAt ?? row.occurredAt),
     status: row.status,
@@ -252,24 +351,43 @@ export function indexAdapter(
         : "Waiting for the first delivery: enter the webhook's URL and secret in the app";
     },
 
+    /*
+     * Items with some of the words count too, so that a question finds the
+     * items that answer it: an exact reference (`LB-12`) first, then items
+     * with every word (or the quoted phrase), then by how many of the words
+     * they have, then `ts_rank`.
+     */
     async search(context, query, limit) {
-      const q = sql`(${tsQuery(query)})`;
+      const all = sql`(${tsQuery(query)})`;
+      const words = await searchWords(context.db, query);
+      const any = words.length > 0 ? sql`(${sql.join(words.map(wordQuery), sql` || `)})` : all;
+      const matched =
+        words.length > 0
+          ? sql`(${sql.join(
+              words.map((word) => sql`(${items.searchVector} @@ ${wordQuery(word)})::int`),
+              sql` + `,
+            )})`
+          : sql`0`;
       const ref = query.trim().toUpperCase();
       const language = config().searchConfigs[0]!;
       const headline = `StartSel=${HIGHLIGHT_START}, StopSel=${HIGHLIGHT_END}, MaxWords=35, MinWords=12, ShortWord=2, MaxFragments=1, FragmentDelimiter=" … "`;
-      const score = sql<number>`(case when upper(coalesce(${items.ref}, '')) = ${ref} then 10 else 0 end) + ts_rank(${items.searchVector}, ${q})`;
+      const score = sql<number>`(case when upper(coalesce(${items.ref}, '')) = ${ref} then 100 else 0 end)
+        + (case when ${items.searchVector} @@ ${all} then 1 else 0 end) + ${matched}
+        + ts_rank(${items.searchVector}, ${any})`;
+      // The summary, unless only the whole text has the words (an answer deep in a page).
+      const inSummary = sql`(${textVector(sql`${items.title} || ' ' || ${items.summary}`)}) @@ ${any}`;
+      const inBody = sql`(${textVector(items.body)}) @@ ${any}`;
+      const text = sql`case when ${items.summary} = '' or (not ${inSummary} and ${inBody}) then ${items.body} else ${items.summary} end`;
       const rows = await context.db
         .select({
           row: items,
-          snippet: sql<
-            string | null
-          >`ts_headline(${language}::regconfig, coalesce(nullif(${items.summary}, ''), ${items.body}), ${q}, ${headline})`,
+          snippet: sql<string | null>`ts_headline(${language}::regconfig, ${text}, ${any}, ${headline})`,
         })
         .from(items)
         .where(
           and(
             eq(items.sourceId, context.source.id),
-            sql`(${items.searchVector} @@ ${q} or upper(coalesce(${items.ref}, '')) = ${ref})`,
+            sql`(${items.searchVector} @@ ${any} or ${items.searchVector} @@ ${all} or upper(coalesce(${items.ref}, '')) = ${ref})`,
             visibleTo(context),
           ),
         )
@@ -336,6 +454,7 @@ export function indexAdapter(
           and(
             eq(items.sourceId, context.source.id),
             gte(sql`coalesce(${items.changedAt}, ${items.occurredAt}, ${items.updatedAt})`, since),
+            options.recentTypes ? inArray(items.type, options.recentTypes) : undefined,
             visibleTo(context),
           ),
         )

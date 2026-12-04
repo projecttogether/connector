@@ -42,6 +42,9 @@ function row(source: Source): SettingRow {
     hints.push(`webhook ${source.webhookUrl}`);
     const last = source.stats?.lastDeliveryAt;
     hints.push(last ? `items ${source.stats!.items}, last delivery ${last}` : "no delivery yet");
+  } else if (source.stats) {
+    const last = source.stats.lastDeliveryAt;
+    hints.push(`items ${source.stats.items}, ${last ? `last read in full ${last}` : "not read in full yet"}`);
   }
   const { status } = source;
   if (status) hints.push(`status ${status.ok ? "ok" : "failed"} ${status.at}`);

@@ -7,20 +7,28 @@ and the people who may use it. On the server, `cli settings apply sources`
 does the same without a browser
 ([Settings from the command line](deployment.md#settings-from-the-command-line)).
 
-| Kind              | Holds                                                      | How Connector reads it                                                |
-| ----------------- | ---------------------------------------------------------- | --------------------------------------------------------------------- |
-| Handbook          | Policies, guides, playbooks                                | Live, through its API (service token, or the person's linked account) |
-| Logbook           | Decisions, updates, learnings                              | Its webhook; Connector keeps a search index                           |
-| Library           | Studies, reports, articles with source notes               | Its webhook; Connector keeps a search index                           |
-| CRM               | Contacts, organizations, deals, events, meetings, segments | Live, through its API (API key)                                       |
-| Notion            | Databases and their pages, chosen or all shared            | Live, through its API (integration secret)                            |
-| IT Knowledge Base | Tools, access, devices, security, onboarding, IT policies  | Its webhook after each build; Connector keeps a search index          |
+| Kind              | Holds                                                      | How Connector reads it                                                      |
+| ----------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Handbook          | Policies, guides, playbooks                                | Live, through its API (service token, or the person's linked account)       |
+| Logbook           | Decisions, updates, learnings                              | Its webhook; Connector keeps a search index                                 |
+| Library           | Studies, reports, articles with source notes               | Its webhook; Connector keeps a search index                                 |
+| CRM               | Contacts, organizations, deals, events, meetings, segments | Live, through its API (API key)                                             |
+| Notion            | Databases and their pages, chosen or all shared            | Read every few minutes (integration secret); Connector keeps a search index |
+| IT Knowledge Base | Tools, access, devices, security, onboarding, IT policies  | Its webhook after each build; Connector keeps a search index                |
 
 Live sources answer at every request, so nothing is copied and nothing
 gets stale. Webhook sources send each published item and each change;
 Connector stores the item as sent, replaces it on every change, deletes it
 when the app removes it, and deletes everything of a source when the source
-is removed.
+is removed. Notion's API cannot search the text of pages, so Connector
+reads Notion's pages into the same index every few minutes and drops what
+Notion no longer has ([Notion](#notion)).
+
+The index finds an item by any word of its title, summary, facts and text,
+in each search language (`SEARCH_LANGUAGES`): items with more of the
+search's words come first, words too common to say anything ("the", "wie")
+do not count, and a "quoted phrase" must be there whole. So a question
+finds the pages that answer it. A result shows the passage with the words.
 
 Items have IDs of the form `<source slug>:<type>:<id in the app>`, e.g.
 `logbook:decision:0196…`. Every item links back to its page in the app.
@@ -49,21 +57,22 @@ only to the people the source is open to.
 Each app has a guide at **Administration → Status**: where the app is, the
 credentials to create there (with a link to the right page of the app),
 who may use the source, and then a test (Handbook, CRM, Notion) or a wait for the
-first delivery (Logbook, Library, IT Knowledge Base) that turns green on its own. The guides
+first delivery (Logbook, Library, IT Knowledge Base) that turns green on its own.
+After its test, Connector reads Notion's pages for the first time. The guides
 for IAM and the Support Agent create their token, show it once,
 list the exact fields to enter in that app, and wait for its first request.
 
 **Administration → Status** shows every source with its state, refreshed
 every 30 seconds:
 
-| State                      | Meaning                                                                           |
-| -------------------------- | --------------------------------------------------------------------------------- |
-| Working                    | The last check or delivery worked.                                                |
-| Failing                    | The last check or delivery failed, or the latest reads of agents and bots failed. |
-| Waiting for first delivery | A webhook source that has not delivered yet.                                      |
-| Needs setup                | A credential is missing, or Connector cannot read it (`ENCRYPTION_KEY` changed).  |
-| Not checked yet            | A live source nobody checked yet.                                                 |
-| Off                        | Turned off.                                                                       |
+| State               | Meaning                                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------- |
+| Working             | The last check, delivery or read worked.                                                |
+| Failing             | The last check, delivery or read failed, or the latest reads of agents and bots failed. |
+| Waiting for content | A webhook source that has not delivered yet, or a Notion source not read in full yet.   |
+| Needs setup         | A credential is missing, or Connector cannot read it (`ENCRYPTION_KEY` changed).        |
+| Not checked yet     | A live source nobody checked yet.                                                       |
+| Off                 | Turned off.                                                                             |
 
 People see the same state of the sources they may use on their home page,
 and agents in `list_sources`; only admins see what needs fixing.
@@ -229,7 +238,7 @@ source for databases that other groups may use.
 
 Instead of naming each database, turn on _Every database shared with the
 integration_ and choose their level. Connector then finds the databases
-with Notion's search, also the ones shared later (within five minutes):
+with Notion's search, also the ones shared later (at its next read):
 up to 20, the ones edited last; the test names them and says when more
 are shared. Databases still named in the list keep their own level, e.g.
 meeting notes as _Logbook history_ while the rest are _Knowledge base_.
@@ -243,15 +252,27 @@ trash are not found. Notion's own sharing does not reach Connector (one
 integration reads for everyone), so set _Access groups_ to who may read
 the databases in Notion.
 
-Notion's API cannot search the text of pages. Connector asks each
-database's tables (data sources) for pages whose title or text properties
-contain every search word; common words such as "the" do not count, and
-"quoted phrases" stay whole. Pages whose title matches come first, then the
-latest edits. Reading a page gives its properties and its content as
-Markdown (Notion's tags for callouts, toggles, columns, styled tables,
-mentions and dates become plain text and links); recent changes are the
-pages edited since the date. A status property becomes the result's
-status.
+Notion's API cannot search the text of pages, so Connector reads the
+pages of these databases into its search index. The worker reads each
+Notion source every `NOTION_SYNC_MINUTES` (5), and at once after a change
+to the source: it lists every page of the databases, reads the content of
+the pages that are new or changed since, and removes pages that are
+trashed, moved or no longer shared, and the databases the source no longer
+has. A database taken out of the source's settings leaves searches at
+once. The first read of a large workspace takes a while, about two pages a
+second (the rest of Notion's limit stays free for reading rows): the
+status shows _Waiting for content_ and how far it got, and searches find
+the pages read so far. Connector keeps up to 10,000 pages per source, the
+ones edited last, and says so when there are more.
+
+Searches, reading a page and recent changes (the pages edited since the
+date) use the index, so they show an edit after the next read, within a
+few minutes. Search finds a page by any word of its title, properties and
+content, the pages with most of the words first
+([Sources](#sources)). Reading a page gives its properties and its content
+as Markdown (Notion's tags for callouts, toggles, columns, styled tables,
+mentions and dates become plain text and links) with a link to its
+database. A status property becomes the result's status.
 
 Each database is an item too (`notion:database:<id>`; a database with
 several tables, or data sources, has one per table). Search finds it when
@@ -268,12 +289,12 @@ field the database does not have, an option it does not offer or a value
 the field cannot take is the caller's mistake: the answer says what
 fits, and the source stays _Working_.
 
-Notion allows about three table queries a second per integration, so a
-search asks three tables at once and the rest a third of a second apart: a
-long list of databases makes searches slower. A database that does not
-answer in time is left out; the source fails only when none answers.
-Connector keeps the databases' tables and their fields, never pages, in
-memory for five minutes; any change to the source reads them again.
+Reading a database and its rows asks Notion at that moment, so rows are
+always current. For that, Connector keeps the databases' tables and their
+fields in memory for five minutes; any change to the source reads them
+again. A read that fails for one database (not shared any more, Notion
+down) makes the source _Failing_ with the database's ID; its pages stay
+searchable until Notion answers again or says the database is gone.
 
 ## IT Knowledge Base
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { idSchema } from "./common";
 import { sourceStateSchema, sourceStatusSchema } from "./sources";
-import { sourceKindSchema } from "../sources";
+import { DELIVERIES, sourceKindSchema } from "../sources";
 
 /** Apps with a setup guide in the web app (Administration → Status). */
 export const SETUP_APPS = [
@@ -23,12 +23,13 @@ export const sourceHealthSchema = z.object({
   name: z.string(),
   kind: sourceKindSchema,
   enabled: z.boolean(),
-  delivery: z.enum(["live", "webhook"]),
+  delivery: z.enum(DELIVERIES),
   state: sourceStateSchema,
-  /** The last check or delivery. */
+  /** The last check, delivery or read. */
   status: sourceStatusSchema.nullable(),
-  /** Webhook sources: indexed items and the last delivery. */
+  /** Webhook and synced sources: indexed items. */
   items: z.number().int().nullable(),
+  /** Webhook sources: the last delivery; synced sources: the last complete read. */
   lastDeliveryAt: z.string().nullable(),
   /** Requests of agents and bots in the last 24 hours (the activity log). */
   requests: z.object({

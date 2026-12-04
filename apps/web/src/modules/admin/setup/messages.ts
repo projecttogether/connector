@@ -48,7 +48,7 @@ export const messages = defineMessages({
       "As a workspace owner, open {link} and choose New integration. Name it “Connector”, pick your workspace and the type Internal, and save. Under Capabilities, keep only Read content (add Read user information without email addresses to show people's names), then copy the Internal integration secret.",
     notionIntegrationLink: "Notion's integrations",
     notionIntegrationSees:
-      "The integration reads only what is shared with it, and Connector shows only pages of the databases you choose next.",
+      "The integration reads only what is shared with it. Connector reads the pages of the databases you choose next every few minutes, so searches find the words in their text.",
     integrationSecret: "Integration secret",
     notionDatabasesTitle: "Choose the databases",
     notionDatabasesDescription:

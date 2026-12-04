@@ -1,10 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { desc } from "drizzle-orm";
-import { resetConfigForTests } from "../config";
+import { desc, eq } from "drizzle-orm";
+import { HIGHLIGHT_END, HIGHLIGHT_START } from "@connector/shared/api/search";
 import { getDb } from "../db/client";
-import { activity } from "../db/schema";
+import { activity, items, sources } from "../db/schema";
 import { bearerOf, startFakeApp, type FakeApp, type FakeRequest } from "../test/fake-app";
-import { createSource, createToken, createUser, request, resetDatabase } from "../test/helpers";
+import {
+  createAdminToken,
+  createSource,
+  createToken,
+  createUser,
+  request,
+  resetDatabase,
+} from "../test/helpers";
+import { setSyncTimingForTests, syncNotion, syncNotionSources, syncSource } from "./notion-sync";
+import { administerSource } from "./use";
 
 vi.mock("../auth/resolve", () => import("../test/resolve-mock"));
 
@@ -13,6 +22,7 @@ vi.mock("../auth/resolve", () => import("../test/resolve-mock"));
  * (a wiki and meeting notes), a third that is shared but not chosen in
  * Connector, and one that is not shared at all. Queries apply their filters
  * to the pages, as Notion does, and its search finds the shared tables.
+ * Connector reads the pages into its index with the sync (`sync()`).
  */
 
 const WIKI = "1a2b3c4d-5e6f-47a8-b9c0-d1e2f3a4b5c6";
@@ -51,6 +61,8 @@ type FakePage = {
   database: string;
   edited: string;
   trashed?: boolean;
+  /** The page's content as Notion's Markdown; else a paragraph about booking. */
+  content?: string;
   /** The database Notion names as its parent, when the table moved there since Connector read it. */
   movedTo?: string;
   properties: Record<string, { id: string; type: string; [key: string]: unknown }>;
@@ -96,6 +108,8 @@ const PAGES: FakePage[] = [
       },
       Date: { id: "dat", type: "date", date: { start: "2026-11-20", end: null } },
     },
+    content:
+      "## Buchhaltung\n\nAb Dezember reicht jede und jeder Rechnungen innerhalb von 30 Tagen bei der Buchhaltung ein.",
   },
   {
     id: OUTSIDE,
@@ -150,10 +164,17 @@ const WIKI_ARCHIVE = "aaaaaaaa-0000-4000-8000-0000000000ef";
 const revoked = new Set<string>();
 /** Tables moved to another database after Connector read them: table → database. */
 const moved = new Map<string, string>();
+/** Pages edited or trashed in Notion after Connector read them: page → what changed. */
+const edits = new Map<string, Partial<FakePage>>();
+const pagesNow = () => PAGES.map((page) => ({ ...page, ...edits.get(page.id) }));
 /** Notion's search answers at most this many results at once. */
 const SEARCH_PAGE = 10;
 /** The integration may not read the workspace's people. */
 let peopleRefused = false;
+/** Page reads Notion still limits (HTTP 429). */
+let limited = 0;
+/** Called at each page read. */
+let onMarkdown: (() => void) | undefined;
 
 const PROPERTIES: Record<
   string,
@@ -305,8 +326,6 @@ function part<T>(items: T[], body: Record<string, unknown>, most = 100) {
 
 let notion: FakeApp;
 const queries: { table: string; body: Record<string, unknown>; at: number }[] = [];
-/** How long Notion takes to describe a database or a table. */
-let metadataDelayMs = 0;
 
 function answer(req: FakeRequest) {
   if (bearerOf(req) !== "ntn_secret")
@@ -323,7 +342,6 @@ function answer(req: FakeRequest) {
   if (match && TITLES[match[1]!]) {
     const id = match[1]!;
     return {
-      delayMs: metadataDelayMs,
       json: {
         object: "database",
         id,
@@ -334,7 +352,7 @@ function answer(req: FakeRequest) {
   }
   if (req.path === "/v1/search" && req.method === "POST") {
     const body = JSON.parse(req.body) as Record<string, unknown>;
-    return { delayMs: metadataDelayMs, json: part(sharedSources(), body, SEARCH_PAGE) };
+    return { json: part(sharedSources(), body, SEARCH_PAGE) };
   }
   if (req.path === "/v1/users") {
     if (peopleRefused)
@@ -369,6 +387,7 @@ function answer(req: FakeRequest) {
   match = /^\/v1\/data_sources\/([0-9a-f-]+)(\/query)?$/.exec(req.path);
   const database = match
     ? (Object.keys(TABLE).find((id) => TABLE[id] === match![1]) ??
+      (match[1] === WIKI_ARCHIVE ? WIKI : undefined) ??
       (match[1]!.startsWith("e0000000") ? match[1]!.replace(/^e/, "f") : undefined))
     : undefined;
   if (match && revoked.has(match[1]!)) {
@@ -386,7 +405,6 @@ function answer(req: FakeRequest) {
     const json = dataSourceJson(database);
     const now = moved.get(match[1]!);
     return {
-      delayMs: metadataDelayMs,
       json: now ? { ...json, parent: { type: "database_id", database_id: now } } : json,
     };
   }
@@ -403,20 +421,32 @@ function answer(req: FakeRequest) {
         },
       };
     queries.push({ table: match[1]!, body, at: Date.now() });
-    const results = PAGES.filter(
-      (page) =>
-        page.database === database && !page.trashed && matches(page, body.filter as Record<string, unknown>),
-    ).sort((a, b) => b.edited.localeCompare(a.edited));
+    const results = pagesNow()
+      .filter(
+        (page) =>
+          page.database === database &&
+          !page.trashed &&
+          matches(page, body.filter as Record<string, unknown>),
+      )
+      .sort((a, b) => b.edited.localeCompare(a.edited));
     return { json: part(results.map(pageJson), body) };
   }
   match = /^\/v1\/pages\/([0-9a-f-]+)(\/markdown)?$/.exec(req.path);
-  const page = match ? PAGES.find((candidate) => candidate.id === match![1]) : undefined;
+  const page = match ? pagesNow().find((candidate) => candidate.id === match![1]) : undefined;
   if (page && match![2]) {
+    onMarkdown?.();
+    if (limited > 0) {
+      limited -= 1;
+      return {
+        status: 429,
+        json: { object: "error", status: 429, code: "rate_limited", message: "Rate limited." },
+      };
+    }
     return {
       json: {
         object: "page_markdown",
         id: page.id,
-        markdown: "## Booking\n\nBook trains at least two weeks ahead.",
+        markdown: page.content ?? "## Booking\n\nBook trains at least two weeks ahead.",
         truncated: false,
         unknown_block_ids: [],
       },
@@ -428,10 +458,14 @@ function answer(req: FakeRequest) {
 
 beforeAll(async () => {
   notion = await startFakeApp(answer);
+  setSyncTimingForTests({ spacingMs: 0, retryAfterMs: [0, 0] });
 });
 afterAll(() => notion.close());
 
-async function connect(databases: unknown[], options: { secret?: string; accessGroups?: string[] } = {}) {
+async function connect(
+  databases: unknown[],
+  options: { secret?: string; accessGroups?: string[]; serviceAccess?: boolean } = {},
+) {
   return createSource({
     kind: "notion",
     slug: "notion",
@@ -439,6 +473,7 @@ async function connect(databases: unknown[], options: { secret?: string; accessG
     config: { baseUrl: "https://www.notion.so/example-org", databases, apiUrl: notion.url },
     secret: { integrationSecret: options.secret ?? "ntn_secret" },
     accessGroups: options.accessGroups,
+    serviceAccess: options.serviceAccess,
   });
 }
 
@@ -470,17 +505,50 @@ async function connectShared(
 
 const itemPath = (id: string) => `/api/v1/items/${encodeURIComponent(id)}`;
 const searches = () => notion.requests.filter((req) => req.path === "/v1/search");
+const markdowns = () => notion.requests.filter((req) => req.path.endsWith("/markdown"));
+
+/** The worker's sync of the Notion source, as it is now. */
+async function sync() {
+  const [row] = await getDb().select().from(sources).where(eq(sources.kind, "notion"));
+  await syncSource(getDb(), row!);
+}
+
+const NOTION_CONFIG = (databases: unknown[]) => ({
+  baseUrl: "https://www.notion.so/example-org",
+  databases,
+  apiUrl: notion.url,
+});
+
+/** The source as the status page shows it. */
+async function health() {
+  const admin = await createUser({ isAdmin: true });
+  const status = await request("GET", "/api/v1/admin/status", { userId: admin.id });
+  return {
+    source: status.body.sources[0],
+    problems: status.body.problems.filter((problem: { area: string }) => problem.area === "source"),
+  };
+}
+
+/** IDs of a person's search results. */
+async function found(userId: string, q: string): Promise<string[]> {
+  const response = await request("GET", `/api/v1/search?q=${encodeURIComponent(q)}`, { userId });
+  return response.body.results.map((result: { id: string }) => result.id);
+}
+
+const unmarked = (text: string) => text.replaceAll(HIGHLIGHT_START, "").replaceAll(HIGHLIGHT_END, "");
 
 describe("Notion", () => {
   beforeEach(async () => {
     await resetDatabase();
     queries.length = 0;
-    metadataDelayMs = 0;
     fillers = 0;
     wikiArchive = false;
     revoked.clear();
     moved.clear();
+    edits.clear();
     peopleRefused = false;
+    limited = 0;
+    onMarkdown = undefined;
     notion.requests.length = 0;
   });
 
@@ -570,59 +638,91 @@ describe("Notion", () => {
     expect(moved.body.secrets).toEqual({});
   });
 
-  it("searches every chosen database for all words, each at its level, and only those", async () => {
+  it("finds pages of the chosen databases by their words, each at its level, and only those", async () => {
     await connect([
       { id: WIKI, authority: "knowledge" },
       { id: MEETINGS, authority: "history" },
     ]);
     const rita = await createUser();
+    // Nothing until the worker has read Notion.
+    expect(await found(rita.id, "travel")).toEqual([]);
+    await sync();
+    const asked = notion.requests.length;
     const response = await request("GET", "/api/v1/search?q=the%20travel%20policy", { userId: rita.id });
     expect(response.status).toBe(200);
-    expect(response.body.results).toEqual([
-      {
-        id: `notion:page:${POLICY}`,
-        title: "Travel policy",
-        url: `https://www.notion.so/${POLICY.replaceAll("-", "")}`,
-        snippet: "How we book trains and hotels for work trips.",
-        type: "page",
-        source: { slug: "notion", name: "Notion", kind: "notion" },
-        authority: "knowledge",
-        date: expect.any(String),
-        status: "Published",
-      },
-    ]);
-    expect(response.body.sources).toEqual([expect.objectContaining({ slug: "notion", ok: true, count: 1 })]);
-    // Each word must match the title or a text property; "the" is too common to count.
-    expect(queries.find((query) => query.table === TABLE[WIKI])?.body.filter).toEqual({
-      and: ["travel", "policy"].map((term) => ({
-        or: [
-          { property: "title", title: { contains: term } },
-          { property: "sum", rich_text: { contains: term } },
-        ],
-      })),
+    // The page with both words first, then the pages with one; "the" is too common to count.
+    expect(response.body.results[0]).toEqual({
+      id: `notion:page:${POLICY}`,
+      title: "Travel policy",
+      url: `https://www.notion.so/${POLICY.replaceAll("-", "")}`,
+      snippet: "How we book trains and hotels for work trips.",
+      type: "page",
+      source: { slug: "notion", name: "Notion", kind: "notion" },
+      authority: "knowledge",
+      date: expect.any(String),
+      status: "Published",
     });
+    expect(response.body.sources).toEqual([expect.objectContaining({ slug: "notion", ok: true, count: 3 })]);
 
     const travel = await request("GET", "/api/v1/search?q=travel", { userId: rita.id });
-    const found = travel.body.results.map((result: { id: string; authority: string }) => [
-      result.id,
-      result.authority,
-    ]);
-    // Title matches first; the database outside the source, a page whose table moved
-    // to another database and the trashed page never appear.
-    expect(found).toEqual([
+    // The database outside the source, a page whose table moved to another database,
+    // the trashed page and the page of a database Notion does not share never appear.
+    expect(
+      travel.body.results.map((result: { id: string; authority: string }) => [result.id, result.authority]),
+    ).toEqual([
       [`notion:page:${POLICY}`, "knowledge"],
       [`notion:page:${MEETING}`, "history"],
       [`notion:page:${OLD_POLICY}`, "knowledge"],
     ]);
-    expect(queries.some((query) => query.table === TABLE[OTHER])).toBe(false);
     const meeting = travel.body.results.find(
       (result: { id: string }) => result.id === `notion:page:${MEETING}`,
     );
-    expect(meeting.snippet).toBe("We agreed on the travel budget for the spring.");
+    expect(unmarked(meeting.snippet)).toContain("agreed on the travel budget for the spring");
+    // Searches ask the index, not Notion.
+    expect(notion.requests).toHaveLength(asked);
   });
 
-  it("reads pages of the chosen databases in full, and no others", async () => {
+  it("answers a question with the page whose text has the answer, in German too", async () => {
+    await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }], { serviceAccess: true });
+    await sync();
+    const rita = await createUser();
+    const question = "Wie sollen Rechnungen eingereicht werden?";
+    const response = await request("GET", `/api/v1/search?q=${encodeURIComponent(question)}`, {
+      userId: rita.id,
+    });
+    expect(response.body.results.map((result: { id: string }) => result.id)).toEqual([
+      `notion:page:${MEETING}`,
+    ]);
+    // The snippet shows where the page answers, not its summary.
+    expect(unmarked(response.body.results[0].snippet)).toContain(
+      "Rechnungen innerhalb von 30 Tagen bei der Buchhaltung",
+    );
+
+    // The Support Agent's knowledge source gets the page's text, with its link.
+    const token = await createAdminToken("service", "Support Agent");
+    const knowledge = await request("POST", "/api/v1/knowledge/search", { token, body: { query: question } });
+    expect(knowledge.status).toBe(200);
+    expect(knowledge.body.results).toEqual([
+      {
+        title: "Team meeting",
+        url: `https://www.notion.so/${MEETING.replaceAll("-", "")}`,
+        text: expect.stringContaining("reicht jede und jeder Rechnungen innerhalb von 30 Tagen"),
+        section: "Notion",
+      },
+    ]);
+  });
+
+  it("reads pages of the chosen databases in full from the index, and no others", async () => {
     await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
+    await sync();
+    // Connector read the content of each page of the databases, and of no other page.
+    expect(markdowns().map((req) => req.path)).toEqual(
+      expect.arrayContaining([POLICY, OLD_POLICY, MEETING].map((id) => `/v1/pages/${id}/markdown`)),
+    );
+    expect(markdowns()).toHaveLength(3);
+    expect(markdowns()[0]!.url.searchParams.get("markdown_version")).toBe("v2");
+    const asked = notion.requests.length;
+
     const rita = await createUser();
     const read = (id: string) =>
       request("GET", `/api/v1/items/${encodeURIComponent(`notion:page:${id}`)}`, { userId: rita.id });
@@ -635,6 +735,7 @@ describe("Notion", () => {
       authority: "knowledge",
       status: "Published",
       metadata: { database: "Wiki" },
+      related: [{ id: `notion:database:${TABLE[WIKI]}`, title: "Wiki", relation: "database" }],
     });
     expect(policy.body.text).toBe(
       [
@@ -649,19 +750,39 @@ describe("Notion", () => {
         "Book trains at least two weeks ahead.",
       ].join("\n"),
     );
-    const markdown = notion.requests.find((req) => req.path === `/v1/pages/${POLICY}/markdown`);
-    expect(markdown?.url.searchParams.get("markdown_version")).toBe("v2");
 
-    // A page the integration sees in another database, a trashed page and an unknown one are not found.
-    expect((await read(OUTSIDE)).status).toBe(404);
-    expect(notion.requests.some((req) => req.path === `/v1/pages/${OUTSIDE}/markdown`)).toBe(false);
-    expect((await read(TRASHED)).status).toBe(404);
-    expect((await read("cccccccc-0000-4000-8000-000000000000")).status).toBe(404);
-    expect((await read("not-an-id")).status).toBe(404);
+    // A page of another database, a trashed page, a moved page and an unknown one are not found.
+    for (const id of [OUTSIDE, TRASHED, MOVED, "cccccccc-0000-4000-8000-000000000000", "not-an-id"]) {
+      expect((await read(id)).status, id).toBe(404);
+    }
+    expect(notion.requests).toHaveLength(asked);
   });
 
-  it("keeps searching the databases that answer when one fails", async () => {
+  it("keeps reading the databases that answer when one fails, and says which failed", async () => {
     await connect([{ id: WIKI }, { id: UNSHARED }]);
+    await sync();
+    const rita = await createUser();
+    expect(await found(rita.id, "travel")).toEqual([`notion:page:${POLICY}`, `notion:page:${OLD_POLICY}`]);
+    const { source } = await health();
+    expect(source).toMatchObject({
+      delivery: "sync",
+      state: "failing",
+      status: {
+        ok: false,
+        message: `Notion has no database ${UNSHARED} for the integration: share the database with it, or check its link`,
+      },
+    });
+  });
+
+  it("keeps what it read when Notion refuses the integration later, and says so", async () => {
+    const notionSource = await connect([{ id: WIKI }]);
+    await sync();
+    const admin = await createUser({ isAdmin: true });
+    await request("PATCH", `/api/v1/admin/sources/${notionSource.id}`, {
+      userId: admin.id,
+      body: { secret: { integrationSecret: "ntn_wrong" } },
+    });
+    await sync();
     const rita = await createUser();
     const response = await request("GET", "/api/v1/search?q=travel", { userId: rita.id });
     expect(response.body.results.map((result: { id: string }) => result.id)).toEqual([
@@ -669,75 +790,181 @@ describe("Notion", () => {
       `notion:page:${OLD_POLICY}`,
     ]);
     expect(response.body.sources).toEqual([expect.objectContaining({ slug: "notion", ok: true })]);
+    expect((await health()).source).toMatchObject({
+      state: "failing",
+      status: { ok: false, message: "Notion refused the credentials: API token is invalid." },
+    });
   });
 
-  it("fails as a source when no database answers, without failing the search", async () => {
-    await connect([{ id: WIKI }], { secret: "ntn_wrong" });
+  it("reads only new and changed pages again, and removes what Notion no longer has", async () => {
+    const notionSource = await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
+    await sync();
+    await sync();
+    expect(markdowns()).toHaveLength(3);
+
+    // Someone renames the policy, and moves Expenses to the trash.
+    edits.set(POLICY, {
+      edited: new Date(Date.now() - 10 * 60_000).toISOString(),
+      properties: {
+        ...PAGES[0]!.properties,
+        Name: { id: "title", type: "title", title: text("Train travel") },
+      },
+    });
+    edits.set(OLD_POLICY, { trashed: true });
+    await sync();
+    expect(
+      markdowns()
+        .slice(3)
+        .map((req) => req.path),
+    ).toEqual([`/v1/pages/${POLICY}/markdown`]);
     const rita = await createUser();
-    const response = await request("GET", "/api/v1/search?q=travel", { userId: rita.id });
-    expect(response.status).toBe(200);
-    expect(response.body.results).toEqual([]);
-    expect(response.body.sources).toEqual([
+    expect((await found(rita.id, "train travel"))[0]).toBe(`notion:page:${POLICY}`);
+    expect(await found(rita.id, "expenses")).toEqual([]);
+
+    // Notion gives edit times to the minute: a page edited just now is read again at the next sync.
+    edits.set(MEETING, { edited: new Date().toISOString() });
+    await sync();
+    await sync();
+    expect(markdowns().filter((req) => req.path === `/v1/pages/${MEETING}/markdown`)).toHaveLength(3);
+
+    // A database taken out of the source: its pages go from searches at once, from the index at the next sync.
+    const admin = await createUser({ isAdmin: true });
+    await request("PATCH", `/api/v1/admin/sources/${notionSource.id}`, {
+      userId: admin.id,
+      body: { config: NOTION_CONFIG([{ id: WIKI }]) },
+    });
+    expect(await found(rita.id, "meeting")).toEqual([]);
+    await sync();
+    const left = await getDb().select({ type: items.type, externalId: items.externalId }).from(items);
+    expect(left.map((item) => `${item.type}:${item.externalId}`).sort()).toEqual(
+      [`database:${TABLE[WIKI]}`, `page:${POLICY}`].sort(),
+    );
+  });
+
+  it("shows on the status page that Connector is reading Notion, and then what it read", async () => {
+    await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
+    const before = await health();
+    expect(before.source).toMatchObject({
+      delivery: "sync",
+      state: "waiting",
+      items: 0,
+      lastDeliveryAt: null,
+    });
+    expect(before.problems).toEqual([
       expect.objectContaining({
-        slug: "notion",
-        ok: false,
-        error: "Notion refused the credentials: API token is invalid.",
+        severity: "warning",
+        title: "Connector is reading Notion for the first time",
       }),
     ]);
+    await sync();
+    const after = await health();
+    expect(after.source).toMatchObject({
+      state: "ok",
+      items: 5,
+      lastDeliveryAt: expect.any(String),
+      status: { ok: true, message: "Read 3 pages of Wiki, Meeting notes" },
+    });
+    expect(after.problems).toEqual([]);
   });
 
-  it("asks three tables at once and the rest a third of a second apart", async () => {
-    await connect([{ id: WIKI }, { id: MEETINGS }, { id: OTHER }, { id: PROJECTS }, { id: PARTNERS }]);
-    const rita = await createUser();
-    const response = await request("GET", "/api/v1/search?q=travel", { userId: rita.id });
-    expect(response.body.sources).toEqual([expect.objectContaining({ slug: "notion", ok: true })]);
-    expect(queries).toHaveLength(5);
-    const first = Math.min(...queries.map((query) => query.at));
-    const startOf = (database: string) =>
-      queries.find((query) => query.table === TABLE[database])!.at - first;
-    expect(startOf(PROJECTS)).toBeGreaterThanOrEqual(300);
-    expect(startOf(PARTNERS)).toBeGreaterThanOrEqual(650);
+  it("syncs a source when it is due, and goes on where a sync stopped", async () => {
+    const notionSource = await connect([{ id: WIKI }, { id: MEETINGS }]);
+    // A sync whose time ran out before it read a page.
+    const [row] = await getDb().select().from(sources);
+    const cut = await administerSource(
+      getDb(),
+      row!,
+      (_adapter, context) => syncNotion(context, Date.now()),
+      "sync",
+    );
+    expect(cut).toMatchObject({ ok: true, value: { complete: false, pages: 3, read: 0, left: 3 } });
+    expect(markdowns()).toHaveLength(0);
+
+    // The worker's next run reads them; then the source is not due for NOTION_SYNC_MINUTES…
+    expect(await syncNotionSources(getDb())).toBe(1);
+    expect(markdowns()).toHaveLength(3);
+    expect(await syncNotionSources(getDb())).toBe(0);
+    // …unless an admin changes it,
+    const admin = await createUser({ isAdmin: true });
+    await request("PATCH", `/api/v1/admin/sources/${notionSource.id}`, {
+      userId: admin.id,
+      body: { name: "Notion wiki" },
+    });
+    expect(await syncNotionSources(getDb())).toBe(1);
+    // or the minutes passed.
+    await getDb()
+      .update(sources)
+      .set({
+        lastDeliveryAt: new Date(Date.now() - 6 * 60_000),
+        updatedAt: new Date(Date.now() - 7 * 60_000),
+      });
+    expect(await syncNotionSources(getDb())).toBe(1);
+    // A source switched off is not read.
+    await getDb().update(sources).set({ enabled: false, lastDeliveryAt: null });
+    expect(await syncNotionSources(getDb())).toBe(0);
   });
 
-  it("answers within a short source time when reading the tables was slow, from all six databases", async () => {
-    process.env.SOURCE_TIMEOUT_SECONDS = "1";
-    resetConfigForTests();
-    // Reading the databases and their tables takes half the time already.
-    metadataDelayMs = 250;
+  it("stops at once when the worker stops, and the next run goes on", async () => {
+    await connect([{ id: WIKI }, { id: MEETINGS }]);
+    const stop = new AbortController();
+    onMarkdown = () => stop.abort();
+    const [row] = await getDb().select().from(sources);
+    await syncSource(getDb(), row!, stop.signal);
+    // It ended the read under way, kept the tables it had stored, and recorded nothing.
+    expect(markdowns()).toHaveLength(1);
+    expect((await health()).source).toMatchObject({ state: "waiting", status: null, items: 2 });
+    expect(await syncNotionSources(getDb(), stop.signal)).toBe(0);
+    onMarkdown = undefined;
+    expect(await syncNotionSources(getDb())).toBe(1);
+    expect(markdowns()).toHaveLength(4);
+    expect((await health()).source).toMatchObject({ state: "ok", items: 5 });
+  });
+
+  it("asks Notion one request after another, apart, and again when Notion limits it", async () => {
+    await connect([{ id: WIKI }, { id: MEETINGS }]);
+    limited = 1;
+    setSyncTimingForTests({ spacingMs: 100 });
     try {
-      await connect([WIKI, MEETINGS, OTHER, PROJECTS, PARTNERS, EVENTS].map((id) => ({ id })));
-      const rita = await createUser();
-      const response = await request("GET", "/api/v1/search?q=policy", { userId: rita.id });
-      expect(response.body.sources).toEqual([
-        expect.objectContaining({ slug: "notion", ok: true, count: 1 }),
-      ]);
-      expect(queries).toHaveLength(6);
+      await sync();
     } finally {
-      delete process.env.SOURCE_TIMEOUT_SECONDS;
-      resetConfigForTests();
+      setSyncTimingForTests({ spacingMs: 0 });
     }
+    expect(queries).toHaveLength(2);
+    expect(queries[1]!.at - queries[0]!.at).toBeGreaterThanOrEqual(95);
+    // The first page read was limited: Connector read it again, and then the others.
+    const reads = markdowns().map((req) => req.path);
+    expect(reads).toHaveLength(4);
+    expect(reads[1]).toBe(reads[0]);
+    expect((await health()).source).toMatchObject({
+      state: "ok",
+      items: 5,
+      status: { ok: true, message: "Read 3 pages of Wiki, Meeting notes" },
+    });
   });
 
   it("lists recent changes of the chosen databases, newest first", async () => {
     await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
+    await sync();
+    const asked = notion.requests.length;
     const rita = await createUser();
-    const response = await request("GET", "/api/v1/recent?days=7", { userId: rita.id });
-    expect(response.body.items.map((item: { id: string }) => item.id)).toEqual([`notion:page:${MEETING}`]);
-    const filter = queries[0]!.body.filter as {
-      timestamp: string;
-      last_edited_time: { on_or_after: string };
-    };
-    expect(filter.timestamp).toBe("last_edited_time");
-    expect(Date.now() - Date.parse(filter.last_edited_time.on_or_after)).toBeGreaterThan(6.9 * 86_400_000);
-    expect(queries[0]!.body.sorts).toEqual([{ timestamp: "last_edited_time", direction: "descending" }]);
+    const recent = async (days: number) =>
+      (await request("GET", `/api/v1/recent?days=${days}`, { userId: rita.id })).body.items.map(
+        (item: { id: string }) => item.id,
+      );
+    expect(await recent(7)).toEqual([`notion:page:${MEETING}`]);
+    // Pages only: the databases' own changes do not count.
+    expect(await recent(60)).toEqual([`notion:page:${MEETING}`, `notion:page:${POLICY}`]);
+    expect(notion.requests).toHaveLength(asked);
   });
 
   it("is open only to its access groups", async () => {
     await connect([{ id: WIKI }], { accessGroups: ["/staff"] });
+    await sync();
+    const asked = notion.requests.length;
     const outsider = await createUser();
-    const response = await request("GET", "/api/v1/search?q=travel", { userId: outsider.id });
-    expect(response.body.results).toEqual([]);
-    expect(notion.requests).toHaveLength(0);
+    const member = await createUser({ signInGroups: ["/staff"] });
+    expect(await found(outsider.id, "travel")).toEqual([]);
+    expect(await found(member.id, "travel")).toEqual([`notion:page:${POLICY}`, `notion:page:${OLD_POLICY}`]);
     expect(
       (
         await request("GET", `/api/v1/items/${encodeURIComponent(`notion:page:${POLICY}`)}`, {
@@ -745,6 +972,7 @@ describe("Notion", () => {
         })
       ).status,
     ).toBe(404);
+    expect(notion.requests).toHaveLength(asked);
   });
 
   it("finds every database shared with the integration, each at the level chosen unless named", async () => {
@@ -780,6 +1008,7 @@ describe("Notion", () => {
       page_size: 100,
     });
 
+    await sync();
     const rita = await createUser();
     const response = await request("GET", "/api/v1/search?q=travel", { userId: rita.id });
     expect(
@@ -790,8 +1019,8 @@ describe("Notion", () => {
       [`notion:page:${MEETING}`, "history"],
       [`notion:page:${OLD_POLICY}`, "library"],
     ]);
-    // The tables found are kept for a while: the search did not look for them again.
-    expect(searches()).toHaveLength(1);
+    // The sync looked for the shared tables again, and read each one; not the trashed one.
+    expect(searches()).toHaveLength(2);
     expect(queries.some((query) => query.table === UNSHARED_TABLE)).toBe(false);
     expect(new Set(queries.map((query) => query.table)).size).toBe(6);
 
@@ -828,10 +1057,18 @@ describe("Notion", () => {
     expect(searches().map((req) => (JSON.parse(req.body) as { start_cursor?: string }).start_cursor)).toEqual(
       [undefined, "10", "20", "30"],
     );
+    await sync();
+    expect((await health()).source.status).toEqual({
+      at: expect.any(String),
+      ok: true,
+      message:
+        "Read 4 pages of Meeting notes, Wiki, Salaries, Projects, Partners, Events, Filler 1, Filler 2 and 13 more. More than 20 databases are shared with the integration: Connector reads the 20 edited last",
+    });
   });
 
   it("reads pages of shared databases with their database, and none of other databases", async () => {
     await connectShared({ authority: "record" });
+    await sync();
     const rita = await createUser();
     const policy = await request("GET", itemPath(`notion:page:${POLICY}`), { userId: rita.id });
     expect(policy.status).toBe(200);
@@ -846,21 +1083,25 @@ describe("Notion", () => {
 
   it("finds databases by name and reads them with their fields and the pages edited last", async () => {
     await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
+    await sync();
     const rita = await createUser();
     const found = await request("GET", "/api/v1/search?q=meeting%20notes", { userId: rita.id });
-    expect(found.body.results).toEqual([
-      {
-        id: `notion:database:${TABLE[MEETINGS]}`,
-        title: "Meeting notes",
-        url: `https://www.notion.so/${MEETINGS.replaceAll("-", "")}`,
-        snippet: "Database with the fields Title, Notes, Date",
-        type: "database",
-        source: { slug: "notion", name: "Notion", kind: "notion" },
-        authority: "history",
-        date: expect.any(String),
-        status: null,
-      },
+    // The database first (its name has both words), then its page with them.
+    expect(found.body.results.map((result: { id: string }) => result.id)).toEqual([
+      `notion:database:${TABLE[MEETINGS]}`,
+      `notion:page:${MEETING}`,
     ]);
+    expect(found.body.results[0]).toEqual({
+      id: `notion:database:${TABLE[MEETINGS]}`,
+      title: "Meeting notes",
+      url: `https://www.notion.so/${MEETINGS.replaceAll("-", "")}`,
+      snippet: "Database with the fields Title, Notes, Date",
+      type: "database",
+      source: { slug: "notion", name: "Notion", kind: "notion" },
+      authority: "history",
+      date: expect.any(String),
+      status: null,
+    });
 
     const item = await request("GET", itemPath(`notion:database:${TABLE[MEETINGS]}`), { userId: rita.id });
     expect(item.status).toBe(200);
@@ -1073,21 +1314,25 @@ describe("Notion", () => {
     expect(Object.keys(bad.body.error.fields)).toEqual(["filters.0.op", "limit"]);
   });
 
-  it("stops showing a database Notion no longer shares, though Connector read it minutes ago", async () => {
+  it("stops showing a database Notion no longer shares: its rows at once, its pages after the next sync", async () => {
     await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
+    await sync();
     const rita = await createUser();
-    const databases = async () =>
-      (await request("GET", "/api/v1/search?q=meeting%20notes", { userId: rita.id })).body.results
-        .filter((result: { type: string }) => result.type === "database")
-        .map((result: { id: string }) => result.id);
-    expect(await databases()).toEqual([`notion:database:${TABLE[MEETINGS]}`]);
+    expect(await found(rita.id, "meeting notes")).toEqual([
+      `notion:database:${TABLE[MEETINGS]}`,
+      `notion:page:${MEETING}`,
+    ]);
     revoked.add(TABLE[MEETINGS]!);
-    expect(await databases()).toEqual([]);
     const rows = (body: unknown) =>
       request("POST", `${itemPath(`notion:database:${TABLE[MEETINGS]}`)}/rows`, { userId: rita.id, body });
     expect((await rows({})).status).toBe(404);
     // Connector asks Notion before it names the fields it read minutes ago.
     expect((await rows({ filters: [{ field: "Stage", op: "is_empty" }] })).status).toBe(404);
+    // Asking for rows did not fail the source.
+    expect((await health()).source.state).toBe("ok");
+    await sync();
+    expect(await found(rita.id, "meeting notes")).toEqual([]);
+    expect(await found(rita.id, "travel policy")).toContain(`notion:page:${POLICY}`);
     // A table moved to a database the source does not have is no longer the source's.
     moved.set(TABLE[WIKI]!, OTHER);
     const wiki = await request("POST", `${itemPath(`notion:database:${TABLE[WIKI]}`)}/rows`, {
@@ -1095,8 +1340,6 @@ describe("Notion", () => {
       body: { filters: [{ field: "Stage", op: "is_empty" }] },
     });
     expect(wiki.status).toBe(404);
-    const sources = await request("GET", "/api/v1/sources", { userId: rita.id });
-    expect(sources.body.items[0].state).not.toBe("failing");
   });
 
   it("gives agents a database's rows with query_database", async () => {

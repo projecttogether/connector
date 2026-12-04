@@ -6,6 +6,7 @@ import { monitored } from "../error-reporting";
 import { reindexIfLanguagesChanged } from "../sources/index-store";
 import { syncDirectory } from "../directory/sync";
 import { checkLiveSources } from "../sources/health";
+import { syncNotionSources } from "../sources/notion-sync";
 import { pruneExpired } from "./prune";
 
 export type Stop = () => Promise<void>;
@@ -16,19 +17,21 @@ export type Scheduled = { name: string; stop: Stop; hung: () => boolean };
 /**
  * Repeats a job every `minutes`, first after `firstDelayMs`; errors are
  * logged, never thrown. A run longer than `maxRunMinutes` counts as hung.
+ * The job's signal aborts when the worker stops: a long job ends early.
  */
 export function every(
   schedule: { name: string; minutes: number; firstDelayMs: number; maxRunMinutes: number },
-  job: () => Promise<unknown>,
+  job: (signal: AbortSignal) => Promise<unknown>,
 ): Scheduled {
   const { name } = schedule;
   let timer: NodeJS.Timeout | undefined;
   let running: Promise<unknown> | undefined;
   let startedAt: number | undefined;
   let stopped = false;
+  const stopping = new AbortController();
   const run = () => {
     startedAt = Date.now();
-    running = job()
+    running = job(stopping.signal)
       .catch((error: unknown) => logger.error({ err: error, task: name }, "scheduled job failed"))
       .finally(() => {
         running = undefined;
@@ -42,6 +45,7 @@ export function every(
     stop: async () => {
       stopped = true;
       clearTimeout(timer);
+      stopping.abort();
       await running;
     },
     hung: () => startedAt !== undefined && Date.now() - startedAt > schedule.maxRunMinutes * 60_000,
@@ -71,8 +75,9 @@ export function startHeartbeat(jobs: Scheduled[], touch: () => unknown): () => v
 
 /**
  * The worker: syncs the Keycloak directory (DIRECTORY=keycloak), checks
- * the live sources (SOURCE_CHECK_MINUTES), rebuilds the index of webhook
- * sources when SEARCH_LANGUAGES changed, and removes
+ * the live sources (SOURCE_CHECK_MINUTES), reads Notion sources into the
+ * index (NOTION_SYNC_MINUTES; it looks every minute which are due),
+ * rebuilds the index when SEARCH_LANGUAGES changed, and removes
  * what expired (sign-in requests and tokens of connected apps, unfinished
  * account links, old log entries).
  */
@@ -84,6 +89,10 @@ export function startWorker(): Stop {
     ),
     every({ name: "prune", minutes: 60, firstDelayMs: 60_000, maxRunMinutes: 30 }, () =>
       monitored("connector-prune", { minutes: 60 }, () => pruneExpired(getDb())),
+    ),
+    // A run starts syncs for 10 minutes, and each may take 12.
+    every({ name: "notion-sync", minutes: 1, firstDelayMs: 10_000, maxRunMinutes: 30 }, (signal) =>
+      syncNotionSources(getDb(), signal),
     ),
   ];
   if (settings.SOURCE_CHECK_MINUTES > 0) {

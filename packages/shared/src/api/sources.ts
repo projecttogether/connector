@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { idSchema, nullableText } from "./common";
-import { NOTION_AUTHORITIES, sourceKindSchema, sourceSlugSchema } from "../sources";
+import { DELIVERIES, NOTION_AUTHORITIES, sourceKindSchema, sourceSlugSchema } from "../sources";
 
 const baseUrlSchema = z
   .url({ protocol: /^https?$/, message: "Enter the app's address, e.g. https://handbook.example.org" })
@@ -264,9 +264,9 @@ export const sourceSchema = z.object({
   secrets: z.record(z.string(), z.string()),
   /** Where the app sends its webhook (webhook kinds). */
   webhookUrl: z.string().nullable(),
-  /** The last connection check or webhook delivery. */
+  /** The last connection check, webhook delivery or sync. */
   status: sourceStatusSchema.nullable(),
-  /** Indexed items (webhook kinds) and the last delivery. */
+  /** Indexed items (webhook and synced kinds) and the last delivery or complete sync. */
   stats: z.object({ items: z.number().int(), lastDeliveryAt: z.string().nullable() }).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -280,8 +280,9 @@ export const sourceListSchema = z.object({ items: z.array(sourceSchema) });
  * applies:
  * - off: turned off;
  * - setup: credentials are missing or cannot be read;
- * - failing: its last check or delivery failed, or its latest requests did;
- * - waiting: a webhook source that has not delivered yet;
+ * - failing: its last check, delivery or read failed, or its latest requests did;
+ * - waiting: a webhook source that has not delivered yet, or a synced source
+ *   that Connector has not read in full yet;
  * - unchecked: a live source not checked yet;
  * - ok: working.
  */
@@ -295,7 +296,7 @@ export const sourceSummarySchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
   holds: z.string(),
-  delivery: z.enum(["live", "webhook"]),
+  delivery: z.enum(DELIVERIES),
   url: z.string(),
   /** As the status page judges it; never `off` (people and agents get enabled sources only). */
   state: sourceStateSchema,
