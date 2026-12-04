@@ -1205,7 +1205,11 @@ async function databaseItem(context: AdapterContext, externalId: string): Promis
     title: table.name,
     url: tableUrl(table, config),
     authority: table.authority,
-    date: pages[0]?.last_edited_time ?? table.edited,
+    // The later of the table's own change and its pages', so it is never older than in search.
+    date: [table.edited, pages[0]?.last_edited_time ?? null].reduce<string | null>(
+      (latest, date) => (date && (!latest || date > latest) ? date : latest),
+      null,
+    ),
     status: null,
     text: databaseText(table, pages, config).slice(0, MAX_ITEM_TEXT),
     metadata: { fields: fieldsOf(table).map((field) => field.name) },

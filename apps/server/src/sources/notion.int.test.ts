@@ -818,6 +818,8 @@ describe("Notion", () => {
       metadata: { fields: ["Title", "Notes", "Date"] },
       related: [{ id: `notion:page:${MEETING}`, title: "Team meeting", relation: "page" }],
     });
+    // The table changed after its pages: the item is never older than its search result.
+    expect(Date.parse(item.body.date)).toBeGreaterThanOrEqual(Date.parse(found.body.results[0].date));
     expect(item.body.text).toBe(
       [
         "# Meeting notes",
