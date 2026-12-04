@@ -148,6 +148,8 @@ let wikiArchive = false;
 const WIKI_ARCHIVE = "aaaaaaaa-0000-4000-8000-0000000000ef";
 /** Tables Notion stopped sharing with the integration after Connector read them. */
 const revoked = new Set<string>();
+/** Tables moved to another database after Connector read them: table → database. */
+const moved = new Map<string, string>();
 /** Notion's search answers at most this many results at once. */
 const SEARCH_PAGE = 10;
 /** The integration may not read the workspace's people. */
@@ -375,7 +377,12 @@ function answer(req: FakeRequest) {
     };
   }
   if (match && database && !match[2]) {
-    return { delayMs: metadataDelayMs, json: dataSourceJson(database) };
+    const json = dataSourceJson(database);
+    const now = moved.get(match[1]!);
+    return {
+      delayMs: metadataDelayMs,
+      json: now ? { ...json, parent: { type: "database_id", database_id: now } } : json,
+    };
   }
   if (match && database && req.method === "POST") {
     const body = JSON.parse(req.body) as Record<string, unknown>;
@@ -466,6 +473,7 @@ describe("Notion", () => {
     fillers = 0;
     wikiArchive = false;
     revoked.clear();
+    moved.clear();
     peopleRefused = false;
     notion.requests.length = 0;
   });
@@ -1070,6 +1078,13 @@ describe("Notion", () => {
     expect((await rows({})).status).toBe(404);
     // Connector asks Notion before it names the fields it read minutes ago.
     expect((await rows({ filters: [{ field: "Stage", op: "is_empty" }] })).status).toBe(404);
+    // A table moved to a database the source does not have is no longer the source's.
+    moved.set(TABLE[WIKI]!, OTHER);
+    const wiki = await request("POST", `${itemPath(`notion:database:${TABLE[WIKI]}`)}/rows`, {
+      userId: rita.id,
+      body: { filters: [{ field: "Stage", op: "is_empty" }] },
+    });
+    expect(wiki.status).toBe(404);
     const sources = await request("GET", "/api/v1/sources", { userId: rita.id });
     expect(sources.body.items[0].state).not.toBe("failing");
   });

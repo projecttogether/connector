@@ -413,11 +413,12 @@ async function findTable(context: AdapterContext, externalId: string): Promise<T
   return ofDatabase.length === 1 ? ofDatabase[0]! : null;
 }
 
-/** The table as Notion describes it now; null when Notion no longer shares it. */
+/** The table as Notion describes it now; null when Notion no longer shares it, or it moved to another database. */
 async function liveTable(context: AdapterContext, table: Table): Promise<Table | null> {
   try {
     const source = await notion(context, `data_sources/${encodeURIComponent(table.id)}`, dataSourceSchema);
-    return source.in_trash ? null : tableOf(source, table);
+    const moved = notionIdOf(source.parent?.database_id ?? "") !== notionIdOf(table.databaseId);
+    return source.in_trash || moved ? null : tableOf(source, table);
   } catch (error) {
     if (error instanceof SourceError && error.kind === "not_found") return null;
     throw error;
