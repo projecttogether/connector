@@ -142,6 +142,7 @@ describe("MCP server", () => {
         "get_context",
         "list_sources",
         "propose_handbook_change",
+        "query_database",
         "recent_changes",
         "search",
       ].sort(),

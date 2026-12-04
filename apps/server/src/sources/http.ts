@@ -107,7 +107,7 @@ export async function sourceRequest<T extends z.ZodType>(
     if (answer.status === 404) throw fail("not_found", `${options.app} has no such item`);
     if (answer.status === 429) throw fail("failed", `${options.app} limits requests; try again shortly`);
     throw fail(
-      answer.status === 422 ? "rejected" : "failed",
+      answer.status === 400 || answer.status === 422 ? "rejected" : "failed",
       `${options.app} answered HTTP ${answer.status}`,
       quoted,
     );

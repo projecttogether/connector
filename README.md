@@ -13,9 +13,11 @@ its source, and orders results by which source wins when they disagree.
 - **Deep integrations.** Handbook pages (live, with the person's own
   Handbook account when linked), Logbook decisions, updates and learnings
   and Library notes (by signed webhooks), CRM contacts, organizations,
-  deals, events and meetings (live, with an API key), pages of chosen
-  Notion databases, each at its own level (live, with an integration), and
-  IT Knowledge Base pages with the site's own groups (by signed webhook).
+  deals, events and meetings (live, with an API key), Notion databases
+  (the chosen ones, or every one shared with the integration), each at its
+  own level, whose pages agents search and list by their fields (live,
+  with an integration), and IT Knowledge Base pages with the site's own
+  groups (by signed webhook).
 - **Source order.** Purpose and rules, decisions in force, knowledge base,
   logbook history, records, library: every result carries its level, and
   `get_context` groups a topic by it and points out decisions that are newer

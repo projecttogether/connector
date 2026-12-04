@@ -19,7 +19,7 @@ import { AdminServiceTokensPage } from "./service-tokens-page";
 import { SetupPage } from "./setup/setup-page";
 import { AdminSourcesPage } from "./sources-page";
 import { AdminStatusPage } from "./status-page";
-import { createBody, emptyForm, formOf, slugFrom, updateBody } from "./source-dialog";
+import { createBody, emptyForm, formOf, slugFrom, updateBody, withAllShared } from "./source-dialog";
 
 const me: Me = {
   id: "0b5a3e5e-3c1f-4d8e-9f3a-555555555555",
@@ -183,9 +183,28 @@ describe("source forms", () => {
     expect(stored.databases).toEqual([{ id: "1a2b3c4d-5e6f-47a8-b9c0-d1e2f3a4b5c6", authority: "record" }]);
     expect(updateBody(stored).config).toEqual({
       baseUrl: "https://www.notion.so/example-org",
+      allShared: false,
+      sharedAuthority: "knowledge",
       databases: [{ id: "1a2b3c4d-5e6f-47a8-b9c0-d1e2f3a4b5c6", authority: "record" }],
       apiUrl: "https://notion-proxy.example.org",
     });
+  });
+
+  it("finds a Notion source's shared databases: blank rows go, and come back when it stops", () => {
+    const form = withAllShared(emptyForm("notion"), true, "library");
+    expect(form.databases).toEqual([]);
+    expect(createBody({ ...form, name: "Notion", slug: "notion" }).config).toEqual({
+      baseUrl: "https://www.notion.so",
+      allShared: true,
+      sharedAuthority: "library",
+      databases: [],
+    });
+    expect(withAllShared(form, false, "library").databases).toEqual([{ id: "", authority: "knowledge" }]);
+    const stored = formOf({
+      ...notion,
+      config: { allShared: true, sharedAuthority: "history", databases: [] },
+    });
+    expect(stored).toMatchObject({ allShared: true, sharedAuthority: "history", databases: [] });
   });
 });
 
@@ -555,6 +574,37 @@ describe("setup guides", () => {
           { id: "2b3c4d5e6f7a48b9c0d1e2f3a4b5c6d7", authority: "history" },
         ],
       },
+      secret: { integrationSecret: "ntn_secret" },
+    });
+  });
+
+  it("connects Notion with every database shared with its integration, at the level chosen", async () => {
+    let posted: unknown;
+    routeFetch({
+      "GET /api/v1/admin/sources": () => ({ items: posted ? [notion] : [] }),
+      "POST /api/v1/admin/sources": (init?: RequestInit) => {
+        posted = JSON.parse(String(init?.body));
+        return notion;
+      },
+      [`POST /api/v1/admin/sources/${notion.id}/check`]: {
+        ok: true,
+        message: "Reached Notion; searching Wiki, Projects",
+      },
+    });
+    renderAt("/admin/setup/notion", () => <SetupPage app="notion" onCreated={() => undefined} />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Integration secret"), "ntn_secret");
+    await user.click(screen.getByRole("switch", { name: "Every database shared with the integration" }));
+    // No database needs naming; one may keep a level of its own.
+    expect(screen.queryByLabelText("Link of database 1")).not.toBeInTheDocument();
+    expect(screen.getByText("Databases with their own level")).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Level of the databases found" }));
+    await user.click(await screen.findByRole("option", { name: "Records" }));
+    await user.click(screen.getByRole("button", { name: "Connect and test" }));
+    expect(await screen.findByText("Reached Notion; searching Wiki, Projects")).toBeInTheDocument();
+    expect(posted).toMatchObject({
+      kind: "notion",
+      config: { allShared: true, sharedAuthority: "record", databases: [] },
       secret: { integrationSecret: "ntn_secret" },
     });
   });

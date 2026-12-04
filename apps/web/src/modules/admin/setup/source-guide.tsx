@@ -26,8 +26,16 @@ import {
   useWebhookSecret,
 } from "../api";
 import { messages as adminMessages } from "../messages";
-import { NotionDatabasesField } from "../notion-databases";
-import { createBody, emptyForm, formOf, slugFrom, updateBody, type SourceForm } from "../source-dialog";
+import { NotionDatabasesField, NotionSharedField } from "../notion-databases";
+import {
+  createBody,
+  emptyForm,
+  formOf,
+  slugFrom,
+  updateBody,
+  withAllShared,
+  type SourceForm,
+} from "../source-dialog";
 import { messages } from "./messages";
 import { AppLink, baseUrlOf, CopyRow, GuideStep, Outcome, withLink } from "./steps";
 
@@ -411,9 +419,18 @@ function GuideBody(props: {
           description={t("notionDatabasesDescription")}
           done={connected}
         >
+          <NotionSharedField
+            idPrefix="setup"
+            allShared={form.allShared}
+            authority={form.sharedAuthority}
+            onChange={({ allShared, authority }) =>
+              setForm((current) => withAllShared(current, allShared, authority))
+            }
+          />
           <NotionDatabasesField
             value={form.databases}
             fields={fields}
+            allShared={form.allShared}
             hint={t("notionDatabasesHint")}
             onChange={(value) => set("databases", value)}
           />

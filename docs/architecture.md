@@ -140,9 +140,10 @@ Inside a source:
   drafts.
 - **CRM**: the API key's sharing decides, Connector's access groups
   decide who sees the key's results.
-- **Notion**: only pages of the databases the source names, whatever else
-  the integration sees (`notion.ts`, `databaseOf`); Connector's access
-  groups decide who sees them.
+- **Notion**: only pages of the source's databases, whatever else the
+  integration sees (`notion.ts`, `pageDatabase`): the databases it names,
+  and with `allShared` the ones Notion's search shares with the
+  integration; Connector's access groups decide who sees them.
 - **Logbook**: everyone with access reads every entry; drafts never arrive.
 - **Library**: `visibility = groups` items match the caller's group names
   and Keycloak group IDs (`index-store.ts`, `visible`); service tokens see
@@ -173,10 +174,22 @@ request.
   than pages, replaced decisions, and sources that did not answer.
 - **Recent**: each adapter's changes since a date (Handbook `/recent`, the
   index's `changed_at`, Notion's last edit), newest first. The CRM has none.
-- **Notion** (`sources/notion.ts`): each named database's tables (data
-  sources) are asked for pages whose title or text properties contain every
-  search word; their IDs and property IDs are kept in memory for five
-  minutes, keyed by the source's `updated_at`.
+- **Notion** (`sources/notion.ts`): each table (data source) of the named
+  databases, and with `allShared` of the databases Notion's search finds
+  (one request per hundred tables, up to 20 databases), is asked for pages
+  whose title or text properties contain every search word; tables whose
+  name matches come along as `database` items when Notion answered for
+  them. The tables and their fields (and, for filters by person, the
+  workspace's people) are kept in memory for five minutes, keyed by the
+  source's `updated_at`.
+- **Rows** (`queryRows`, `POST /items/<id>/rows`): adapters with
+  databases (`rows`, Notion) turn the filters and sorts into the app's
+  query against the table's fields. A query that does not fit the table is
+  answered as invalid (422), not as the source's failure, so a wrong
+  filter does not make the source look failing; before refusing it,
+  Connector reads the table from Notion again (a field may be new, or the
+  table no longer shared), and a query Notion refuses (HTTP 400) is
+  invalid too. The activity log keeps the filters like a search's words.
 - **Index search** (`index-store.ts`): `websearch_to_tsquery` in each
   `SEARCH_LANGUAGES` configuration plus `simple`, ranked with `ts_rank`; an
   exact reference (`LB-12`) ranks first; snippets from `ts_headline` with

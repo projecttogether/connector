@@ -16,6 +16,7 @@ const answers: Record<string, FakeAnswer> = {
   "/forbidden": { status: 403, json: { error: { message: "No access for rita@example.org" } } },
   "/missing": { status: 404, json: { error: { message: "Page 7 is in the space finance" } } },
   "/invalid": { status: 422, json: { error: { message: "The edit does not apply to the page text" } } },
+  "/bad": { status: 400, json: { error: { message: "The filter is not valid" } } },
   "/broken": { status: 500, json: { error: { message: "boom at /var/app" } } },
   "/moved": { status: 302, headers: { location: "https://elsewhere.example.org/" } },
   "/slow": { json: {}, delayMs: 2000 },
@@ -55,7 +56,7 @@ describe("source requests", () => {
 
   it("classifies failures and keeps the app's words out of the diagnostic", async () => {
     const cases = await Promise.all(
-      ["/unauthorized", "/forbidden", "/missing", "/invalid", "/broken", "/moved", "/other"].map(
+      ["/unauthorized", "/forbidden", "/missing", "/invalid", "/bad", "/broken", "/moved", "/other"].map(
         async (path) => {
           const { kind, message, diagnostic } = await failure(path);
           return { path, kind, message, diagnostic };
@@ -87,6 +88,12 @@ describe("source requests", () => {
         kind: "rejected",
         message: "Handbook answered HTTP 422: The edit does not apply to the page text",
         diagnostic: "Handbook answered HTTP 422",
+      },
+      {
+        path: "/bad",
+        kind: "rejected",
+        message: "Handbook answered HTTP 400: The filter is not valid",
+        diagnostic: "Handbook answered HTTP 400",
       },
       {
         path: "/broken",

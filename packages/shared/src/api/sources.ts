@@ -76,6 +76,12 @@ export type NotionDatabase = z.infer<typeof notionDatabaseSchema>;
 /** Databases of one Notion source; more mean more requests to Notion on every search. */
 export const MAX_NOTION_DATABASES = 10;
 
+/**
+ * Databases a Notion source finds among those shared with its integration
+ * (`allShared`), the ones edited last; each search asks every one of them.
+ */
+export const MAX_SHARED_NOTION_DATABASES = 20;
+
 /** Settings of each kind that are not secret. */
 export const handbookConfigSchema = z.object({
   baseUrl: baseUrlSchema,
@@ -92,21 +98,36 @@ export const crmConfigSchema = z.object({
 export const logbookConfigSchema = z.object({
   baseUrl: baseUrlSchema,
 });
-export const notionConfigSchema = z.object({
-  /** The workspace address people open, e.g. https://www.notion.so/example-org; results link to their pages. */
-  baseUrl: baseUrlSchema.default(NOTION_APP_URL),
-  /** The databases searched: pages in other databases or outside one are never shown. */
-  databases: z
-    .array(notionDatabaseSchema)
-    .min(1, "Add a database")
-    .max(MAX_NOTION_DATABASES, `Add at most ${MAX_NOTION_DATABASES} databases`)
-    .refine(
-      (databases) => new Set(databases.map((database) => database.id)).size === databases.length,
-      "Add each database once",
-    ),
-  /** Notion's API: its integration secret goes there. Change only for a proxy. */
-  apiUrl: baseUrlSchema.default(NOTION_API_URL),
-});
+export const notionConfigSchema = z
+  .object({
+    /** The workspace address people open, e.g. https://www.notion.so/example-org; results link to their pages. */
+    baseUrl: baseUrlSchema.default(NOTION_APP_URL),
+    /**
+     * Every database shared with the integration is searched too, now and
+     * later, at `sharedAuthority`: Notion's sharing decides what the source holds.
+     */
+    allShared: z.boolean().default(false),
+    /** The level of the databases found that are not in `databases`. */
+    sharedAuthority: z.enum(NOTION_AUTHORITIES).default("knowledge"),
+    /**
+     * The databases searched, each at its level; with `allShared`, the ones
+     * whose level differs. Pages in other databases or outside one are never shown.
+     */
+    databases: z
+      .array(notionDatabaseSchema)
+      .max(MAX_NOTION_DATABASES, `Add at most ${MAX_NOTION_DATABASES} databases`)
+      .refine(
+        (databases) => new Set(databases.map((database) => database.id)).size === databases.length,
+        "Add each database once",
+      )
+      .default([]),
+    /** Notion's API: its integration secret goes there. Change only for a proxy. */
+    apiUrl: baseUrlSchema.default(NOTION_API_URL),
+  })
+  .refine((config) => config.allShared || config.databases.length > 0, {
+    message: "Add a database",
+    path: ["databases"],
+  });
 /** Sections of the IT Knowledge Base: a page's folder below `docs/` in its repository, e.g. `policies`. */
 const sectionListSchema = z
   .array(

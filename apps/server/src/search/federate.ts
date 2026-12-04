@@ -5,6 +5,8 @@ import type {
   Item,
   RecentQuery,
   RecentResponse,
+  RowList,
+  RowQuery,
   SearchQuery,
   SearchResponse,
   SearchResult,
@@ -182,6 +184,67 @@ export async function fetchItem(
   if (!use.ok) throw new AppError(502, "source_failed", use.error.message);
   if (!use.value) throw notFound("No such item");
   return toItem(row, use.value);
+}
+
+/** A rows query as the activity log keeps it: the database and the filters, like a search's words. */
+function describeRows(id: string, query: RowQuery): string {
+  const filters = query.filters.map((filter) =>
+    [
+      filter.field,
+      filter.op,
+      filter.value === undefined || filter.value === null ? "" : JSON.stringify(filter.value),
+    ]
+      .filter(Boolean)
+      .join(" "),
+  );
+  return [id, filters.join(query.match === "any" ? " or " : " and ")].filter(Boolean).join(": ");
+}
+
+/**
+ * The rows of a database item (Notion), filtered and sorted; 404 when the
+ * source is unknown, closed to the caller, or has no such database; 422
+ * when the query does not fit the database (a field it lacks), which is
+ * the caller's mistake and not the source's failure.
+ */
+export async function queryRows(db: Db, principal: Principal, id: string, query: RowQuery): Promise<RowList> {
+  const started = performance.now();
+  const ref = parseItemId(id);
+  if (!ref) throw notFound("Use a database's ID from search, e.g. notion:database:…");
+  const row = await sourceBySlug(db, ref.source);
+  const use = row
+    ? await useSource(db, principal, row, async (adapter, context) =>
+        adapter.rows ? adapter.rows(context, ref.type, ref.externalId, query) : null,
+      )
+    : null;
+  if (!row || !use) throw notFound("No such database");
+  const answer = use.ok ? use.value : null;
+  const count = answer?.ok ? answer.rows.length : 0;
+  await logActivity(db, principal, {
+    action: "rows",
+    query: describeRows(id, query),
+    results: count,
+    sources: [{ ...use.logged, count }],
+    ms: Math.round(performance.now() - started),
+  });
+  if (!use.ok) throw new AppError(502, "source_failed", use.error.message);
+  if (!answer) throw notFound("No such database");
+  if (!answer.ok) throw new AppError(422, "invalid_query", answer.invalid);
+  const source = sourceRef(row);
+  return {
+    database: {
+      id: formatItemId({ source: row.slug, type: ref.type, externalId: ref.externalId }),
+      title: answer.database.title,
+      url: answer.database.url,
+      source,
+      authority: answer.database.authority,
+    },
+    fields: answer.fields,
+    rows: answer.rows.map(({ type, externalId, ...rest }) => ({
+      id: formatItemId({ source: row.slug, type, externalId }),
+      ...rest,
+    })),
+    next: answer.next,
+  };
 }
 
 const day = (value: string | null) => (value ? value.slice(0, 10) : "unknown date");

@@ -34,7 +34,12 @@ import { useT } from "@/i18n";
 import { common } from "@/i18n/common";
 import { ApiError, errorMessage } from "@/lib/api";
 import { messages } from "./messages";
-import { emptyNotionDatabase, NotionDatabasesField, type NotionDatabaseRow } from "./notion-databases";
+import {
+  emptyNotionDatabase,
+  NotionDatabasesField,
+  NotionSharedField,
+  type NotionDatabaseRow,
+} from "./notion-databases";
 
 /** The form's values; the request body is built per kind (`createBody`, `updateBody`). */
 export type SourceForm = {
@@ -56,6 +61,9 @@ export type SourceForm = {
   ruleSections: string;
   webhookSecret: string;
   integrationSecret: string;
+  /** Notion: every database shared with the integration, at `sharedAuthority`. */
+  allShared: boolean;
+  sharedAuthority: NotionAuthority;
   databases: NotionDatabaseRow[];
   /** Notion's API as stored (set only from the command line, e.g. a proxy); kept as it is. */
   apiUrl: string;
@@ -82,16 +90,37 @@ export function emptyForm(kind: SourceKind = "handbook"): SourceForm {
     ruleSections: kind === "itkb" ? "policies" : "",
     webhookSecret: "",
     integrationSecret: "",
+    allShared: false,
+    sharedAuthority: "knowledge",
     databases: [emptyNotionDatabase()],
     apiUrl: "",
+  };
+}
+
+/**
+ * Turns finding the shared databases on or off: on, the list keeps only
+ * the databases given; off, it needs at least one row to fill in.
+ */
+export function withAllShared(
+  form: SourceForm,
+  allShared: boolean,
+  sharedAuthority: NotionAuthority,
+): SourceForm {
+  if (allShared === form.allShared) return { ...form, sharedAuthority };
+  const given = form.databases.filter((database) => database.id.trim());
+  return {
+    ...form,
+    allShared,
+    sharedAuthority,
+    databases: allShared ? given : given.length > 0 ? form.databases : [emptyNotionDatabase()],
   };
 }
 
 const isNotionAuthority = (value: unknown): value is NotionAuthority =>
   (NOTION_AUTHORITIES as readonly unknown[]).includes(value);
 
-/** The stored databases of a Notion source; one empty row when there are none. */
-function databasesOf(value: unknown): NotionDatabaseRow[] {
+/** The stored databases of a Notion source; one empty row when there are none and some are needed. */
+function databasesOf(value: unknown, allShared: boolean): NotionDatabaseRow[] {
   const rows = Array.isArray(value)
     ? value.flatMap((database: unknown) =>
         typeof database === "object" &&
@@ -110,7 +139,7 @@ function databasesOf(value: unknown): NotionDatabaseRow[] {
           : [],
       )
     : [];
-  return rows.length > 0 ? rows : [emptyNotionDatabase()];
+  return rows.length > 0 || allShared ? rows : [emptyNotionDatabase()];
 }
 
 const list = (value: string) =>
@@ -138,7 +167,9 @@ export function formOf(source: Source): SourceForm {
     types: Array.isArray(config.types) ? (config.types as CrmRecordType[]) : DEFAULT_TYPES,
     teamGroupPrefix: text(config.teamGroupPrefix),
     ruleSections: Array.isArray(config.ruleSections) ? (config.ruleSections as string[]).join(", ") : "",
-    databases: databasesOf(config.databases),
+    allShared: config.allShared === true,
+    sharedAuthority: isNotionAuthority(config.sharedAuthority) ? config.sharedAuthority : "knowledge",
+    databases: databasesOf(config.databases, config.allShared === true),
     apiUrl: text(config.apiUrl),
   };
 }
@@ -172,6 +203,8 @@ export function configOf(form: SourceForm): Record<string, unknown> {
     case "notion":
       return {
         baseUrl,
+        allShared: form.allShared,
+        sharedAuthority: form.sharedAuthority,
         databases: form.databases.map((database) => ({
           id: database.id.trim(),
           authority: database.authority,
@@ -422,9 +455,18 @@ export function SourceDialog(props: {
                 error={fields["secret.integrationSecret"]}
                 onChange={(value) => set("integrationSecret", value)}
               />
+              <NotionSharedField
+                idPrefix="source"
+                allShared={form.allShared}
+                authority={form.sharedAuthority}
+                onChange={({ allShared, authority }) =>
+                  setForm((current) => withAllShared(current, allShared, authority))
+                }
+              />
               <NotionDatabasesField
                 value={form.databases}
                 fields={fields}
+                allShared={form.allShared}
                 onChange={(value) => set("databases", value)}
               />
             </>

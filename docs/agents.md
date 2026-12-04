@@ -35,6 +35,7 @@ ends its access at once.
 | `get_context`             | Everything the sources hold on a topic, grouped by the source order, with notes on conflicts and sources that did not answer. Agents should start here. |
 | `search`                  | Searches every source at once; results with `id`, `title`, `url`, `text`, source, type, level, date, status.                                            |
 | `fetch`                   | One item in full by its `id`: `id`, `title`, `text`, `url`, `metadata` (source, type, level, status, date, related items).                              |
+| `query_database`          | The pages (rows) of a Notion database, filtered and sorted by its fields, with each row's fields; `next_cursor` for more.                               |
 | `recent_changes`          | What changed in the last days, newest first.                                                                                                            |
 | `list_sources`            | The sources the person may use, how each is doing (`state`, as on the status page), and the source order.                                               |
 | `find_people`             | Colleagues by name, email address, title or group.                                                                                                      |
@@ -45,8 +46,9 @@ Every tool calls Connector's REST API as the caller, so the same rules
 apply to the web app, the API and MCP.
 
 The MCP instructions tell agents the source order, to cite the item URLs,
-to say when something is missing, and that people publish what agents
-draft.
+to say when something is missing, to list a Notion database's pages with
+`query_database` rather than search words, and that people publish what
+agents draft.
 
 ## Bots (service tokens)
 
@@ -84,7 +86,8 @@ Content-Type: application/json
 
 Results are ordered best first. Bots may also use the MCP server and the
 REST API (`GET /api/v1/search`, `GET /api/v1/items/<id>`,
-`POST /api/v1/context`) with the same token.
+`POST /api/v1/items/<id>/rows`, `POST /api/v1/context`) with the same
+token.
 
 ## OAuth details
 

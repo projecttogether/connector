@@ -88,6 +88,114 @@ export const itemSchema = searchResultSchema.omit({ snippet: true }).extend({
 });
 export type Item = z.infer<typeof itemSchema>;
 
+/**
+ * How a filter compares a database's field with its value. Which apply
+ * depends on the field's type; the relative dates (`past_week` …) and
+ * `is_empty`, `is_not_empty` take no value.
+ */
+export const ROW_OPERATORS = [
+  "equals",
+  "not_equals",
+  "contains",
+  "not_contains",
+  "starts_with",
+  "ends_with",
+  "greater_than",
+  "greater_than_or_equal",
+  "less_than",
+  "less_than_or_equal",
+  "before",
+  "after",
+  "on_or_before",
+  "on_or_after",
+  "is_empty",
+  "is_not_empty",
+  "past_week",
+  "past_month",
+  "past_year",
+  "this_week",
+  "next_week",
+  "next_month",
+  "next_year",
+] as const;
+export const rowOperatorSchema = z.enum(ROW_OPERATORS);
+export type RowOperator = z.infer<typeof rowOperatorSchema>;
+
+/** Fields that every database has besides its own: when a row was made and last changed. */
+export const ROW_TIMESTAMPS = ["created_time", "last_edited_time"] as const;
+
+const fieldNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Name a field")
+  .max(200)
+  .refine(storable, NOT_STORABLE_MESSAGE);
+
+export const rowFilterSchema = z.object({
+  /** A field of the database by its name, or `created_time` / `last_edited_time`. */
+  field: fieldNameSchema,
+  op: rowOperatorSchema,
+  value: z
+    .union([z.string().trim().max(500).refine(storable, NOT_STORABLE_MESSAGE), z.number(), z.boolean()])
+    .nullable()
+    .optional(),
+});
+export type RowFilter = z.infer<typeof rowFilterSchema>;
+
+export const rowSortSchema = z.object({
+  field: fieldNameSchema,
+  direction: z.enum(["ascending", "descending"]).default("ascending"),
+});
+
+/** Rows of a database item (`POST /api/v1/items/<id>/rows`): filtered, sorted, a page at a time. */
+export const rowQuerySchema = z.object({
+  filters: z.array(rowFilterSchema).max(20, "Use at most 20 filters").default([]),
+  /** all: a row matches every filter; any: at least one. */
+  match: z.enum(["all", "any"]).default("all"),
+  /** The first sort decides first; default: the last edited first. */
+  sorts: z.array(rowSortSchema).max(3, "Sort by at most 3 fields").default([]),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  /** `next` of the answer before, for the rows after it. */
+  cursor: z.string().trim().min(1).max(500).refine(storable, NOT_STORABLE_MESSAGE).optional(),
+});
+export type RowQuery = z.infer<typeof rowQuerySchema>;
+
+/** A field of a database: its name, its type in the app, and its choices (select, status). */
+export const fieldSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  options: z.array(z.string()),
+});
+export type Field = z.infer<typeof fieldSchema>;
+
+/** One row: an item of its own (e.g. a Notion page), with its fields as text. */
+export const rowSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  url: z.string(),
+  /** Last change. */
+  date: z.string().nullable(),
+  status: z.string().nullable(),
+  /** The filled fields besides the title, by name. */
+  fields: z.record(z.string(), z.string()),
+});
+export type Row = z.infer<typeof rowSchema>;
+
+export const rowListSchema = z.object({
+  database: z.object({
+    id: z.string(),
+    title: z.string(),
+    url: z.string(),
+    source: sourceRefSchema,
+    authority: authoritySchema,
+  }),
+  fields: z.array(fieldSchema),
+  rows: z.array(rowSchema),
+  /** Send as `cursor` for the rows after these; null when there are no more. */
+  next: z.string().nullable(),
+});
+export type RowList = z.infer<typeof rowListSchema>;
+
 export const contextRequestSchema = z.object({
   topic: z.string().trim().min(2, "Describe the topic").max(500).refine(storable, NOT_STORABLE_MESSAGE),
   sources: sourceListParam,

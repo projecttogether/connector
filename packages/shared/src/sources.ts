@@ -64,10 +64,11 @@ export const SOURCE_KIND_INFO: Record<SourceKind, SourceKindInfo> = {
   },
   notion: {
     label: "Notion",
-    holds: "Pages of the Notion databases an admin chose: wikis, projects, meeting notes, lists",
+    holds:
+      "Notion databases and their pages, the ones an admin chose or every one shared with Connector: wikis, projects, meeting notes, lists",
     delivery: "live",
     block: "Knowledge base",
-    types: ["page"],
+    types: ["page", "database"],
   },
 };
 

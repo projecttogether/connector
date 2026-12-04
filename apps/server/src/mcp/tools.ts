@@ -6,10 +6,11 @@ import type {
   Item,
   ProposalResult,
   RecentResponse,
+  RowList,
   SearchResponse,
   SearchResult,
 } from "@connector/shared/api/search";
-import { HIGHLIGHT_END, HIGHLIGHT_START } from "@connector/shared/api/search";
+import { HIGHLIGHT_END, HIGHLIGHT_START, ROW_OPERATORS } from "@connector/shared/api/search";
 import type { SourceSummary } from "@connector/shared/api/sources";
 import type { Colleague } from "@connector/shared/api/users";
 import { AUTHORITIES, AUTHORITY_DESCRIPTIONS, AUTHORITY_LABELS } from "@connector/shared/sources";
@@ -139,6 +140,78 @@ export function registerTools(server: McpServer, api: ApiClient) {
             ...item.metadata,
             related: item.related,
           },
+        };
+      }),
+  );
+
+  server.registerTool(
+    "query_database",
+    {
+      title: "Query a database",
+      description:
+        "Lists the pages (rows) of a Notion database, filtered and sorted by its fields: e.g. projects whose Status equals In progress, meetings with Date on_or_after 2026-11-01, tasks whose Owner contains a person's name. Find a database with search (type database), or from a page's related items; fetch it to see its fields and their options. Returns the database's fields and rows (id, title, url, date, status, fields), and next_cursor when there are more.",
+      inputSchema: {
+        id: z.string().min(1).max(300).describe("The database's id, e.g. notion:database:…"),
+        filters: z
+          .array(
+            z.object({
+              field: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe("A field's name, or created_time / last_edited_time"),
+              op: z.enum(ROW_OPERATORS).describe("Which apply depends on the field's type"),
+              value: z
+                .union([z.string().max(500), z.number(), z.boolean()])
+                .optional()
+                .describe(
+                  "Text, a number, true/false, a date (2026-11-30), an option, a person's name or a page's id; none for is_empty, is_not_empty and the relative dates (past_week …)",
+                ),
+            }),
+          )
+          .max(20)
+          .optional()
+          .describe("Conditions on the fields; default: none (all rows)"),
+        match: z.enum(["all", "any"]).optional().describe("all (default): every filter must hold; any: one"),
+        sort: z
+          .array(
+            z.object({
+              field: z.string().min(1).max(200),
+              direction: z.enum(["ascending", "descending"]).optional(),
+            }),
+          )
+          .max(3)
+          .optional()
+          .describe("Default: the last edited first"),
+        limit: z.number().int().min(1).max(100).optional().describe("Most rows (default 25)"),
+        cursor: z
+          .string()
+          .max(500)
+          .optional()
+          .describe("next_cursor of the answer before, for the rows after it"),
+      },
+      annotations: READ,
+    },
+    ({ id, filters, match, sort, limit, cursor }) =>
+      run(async () => {
+        const response = await api.post<RowList>(`/items/${encodeURIComponent(id)}/rows`, {
+          filters,
+          match,
+          sorts: sort,
+          limit: limit ?? 25,
+          cursor,
+        });
+        return {
+          database: {
+            id: response.database.id,
+            title: response.database.title,
+            url: response.database.url,
+            source: response.database.source.name,
+            authority: AUTHORITY_LABELS[response.database.authority],
+          },
+          fields: response.fields,
+          rows: response.rows,
+          next_cursor: response.next,
         };
       }),
   );

@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { plainMarkdown, snippetOf, termsOf, textFilter, valueText } from "./notion";
+import { rowQuerySchema } from "@connector/shared/api/search";
+import {
+  InvalidQuery,
+  databaseText,
+  plainMarkdown,
+  queryBody,
+  snippetOf,
+  termsOf,
+  textFilter,
+  valueText,
+  type NotionConfig,
+} from "./notion";
 
 const text = (value: string) => [{ plain_text: value }];
 
@@ -139,5 +150,151 @@ describe("Notion's Markdown as plain Markdown", () => {
     expect(plain).not.toMatch(
       /(?<!\\)<\/?(callout|toggle|columns|column|table|tr|td|date|page|image|mention)\b/,
     );
+  });
+});
+
+describe("Notion rows", () => {
+  const table = {
+    name: "Projects",
+    fields: [
+      { id: "title", name: "Name", type: "title", options: [] },
+      { id: "tag", name: "Tags", type: "multi_select", options: ["Ops", "IT"] },
+      { id: "own", name: "Owner", type: "people", options: [] },
+      { id: "due", name: "Due", type: "date", options: [] },
+      { id: "key", name: "Key", type: "unique_id", options: [] },
+      { id: "don", name: "Done", type: "checkbox", options: [] },
+      { id: "par", name: "Parent", type: "relation", options: [] },
+      { id: "fml", name: "Score", type: "formula", options: [] },
+      { id: "rol", name: "Total", type: "rollup", options: [] },
+    ],
+  };
+  const people = async (name: string) => (name === "Rita" ? ["u1"] : ["u1", "u2"]);
+  const body = (query: unknown) => queryBody(table, rowQuerySchema.parse(query), people);
+  const filterOf = async (filter: unknown) => (await body({ filters: [filter] })).filter;
+
+  it("turns each kind of field's filter into Notion's", async () => {
+    expect(await filterOf({ field: "tags", op: "equals", value: "ops" })).toEqual({
+      property: "tag",
+      multi_select: { contains: "Ops" },
+    });
+    expect(await filterOf({ field: "Due", op: "greater_than_or_equal", value: "2026-11-01" })).toEqual({
+      property: "due",
+      date: { on_or_after: "2026-11-01" },
+    });
+    expect(await filterOf({ field: "Due", op: "next_month" })).toEqual({
+      property: "due",
+      date: { next_month: {} },
+    });
+    expect(await filterOf({ field: "Key", op: "equals", value: "OPS-12" })).toEqual({
+      property: "key",
+      unique_id: { equals: 12 },
+    });
+    expect(await filterOf({ field: "Done", op: "not_equals", value: "yes" })).toEqual({
+      property: "don",
+      checkbox: { does_not_equal: true },
+    });
+    expect(
+      await filterOf({
+        field: "Parent",
+        op: "contains",
+        value: "notion:page:1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6",
+      }),
+    ).toEqual({ property: "par", relation: { contains: "1a2b3c4d-5e6f-47a8-b9c0-d1e2f3a4b5c6" } });
+    expect(await filterOf({ field: "Owner", op: "is_empty" })).toEqual({
+      property: "own",
+      people: { is_empty: true },
+    });
+    expect(await filterOf({ field: "created_time", op: "before", value: "2026-01-01" })).toEqual({
+      timestamp: "created_time",
+      created_time: { before: "2026-01-01" },
+    });
+  });
+
+  it("reads a formula's result from the filter", async () => {
+    expect(await filterOf({ field: "Score", op: "greater_than", value: 3 })).toEqual({
+      property: "fml",
+      formula: { number: { greater_than: 3 } },
+    });
+    expect(await filterOf({ field: "Score", op: "equals", value: true })).toEqual({
+      property: "fml",
+      formula: { checkbox: { equals: true } },
+    });
+    expect(await filterOf({ field: "Score", op: "after", value: "2026-11-01" })).toEqual({
+      property: "fml",
+      formula: { date: { after: "2026-11-01" } },
+    });
+    expect(await filterOf({ field: "Score", op: "contains", value: "high" })).toEqual({
+      property: "fml",
+      formula: { string: { contains: "high" } },
+    });
+  });
+
+  it("asks for any of the people a name fits, or none of them, within Notion's two levels", async () => {
+    expect(
+      await body({
+        filters: [
+          { field: "Owner", op: "contains", value: "Reader" },
+          { field: "Owner", op: "not_contains", value: "Rita" },
+        ],
+        match: "any",
+        sorts: [{ field: "Due", direction: "descending" }, { field: "last_edited_time" }],
+      }),
+    ).toEqual({
+      filter: {
+        or: [
+          {
+            or: [
+              { property: "own", people: { contains: "u1" } },
+              { property: "own", people: { contains: "u2" } },
+            ],
+          },
+          { property: "own", people: { does_not_contain: "u1" } },
+        ],
+      },
+      sorts: [
+        { property: "Due", direction: "descending" },
+        { timestamp: "last_edited_time", direction: "ascending" },
+      ],
+      page_size: 25,
+    });
+  });
+
+  it("refuses what the table cannot answer", async () => {
+    await expect(filterOf({ field: "Total", op: "equals", value: 1 })).rejects.toThrow(
+      new InvalidQuery("Connector cannot filter by Total (rollup)"),
+    );
+    await expect(filterOf({ field: "Key", op: "equals", value: "none" })).rejects.toThrow(
+      "Key takes a number",
+    );
+    await expect(filterOf({ field: "Done", op: "equals", value: "maybe" })).rejects.toThrow(
+      "Done takes true or false",
+    );
+    await expect(filterOf({ field: "Parent", op: "contains", value: "the budget" })).rejects.toThrow(
+      "Parent takes a page's ID, e.g. notion:page:…",
+    );
+    await expect(body({ sorts: [{ field: "Stage" }] })).rejects.toThrow("Projects has no field “Stage”");
+  });
+
+  it("writes a table's pages as a Markdown table, safe from the pipes in their values", () => {
+    const config = { baseUrl: "https://www.notion.so" } as NotionConfig;
+    const text = databaseText(
+      table,
+      [
+        {
+          object: "page",
+          id: "p1",
+          url: "https://www.notion.so/p1",
+          properties: {
+            Name: { type: "title", title: [{ plain_text: "A | B" }] },
+            Tags: { type: "multi_select", multi_select: [{ name: "Ops" }] },
+            Done: { type: "checkbox", checkbox: true },
+          },
+        },
+      ],
+      config,
+    );
+    expect(text).toContain("- **Tags** (multi_select): Ops, IT");
+    expect(text).toContain("| Name | Tags | Owner | Due | Key |");
+    expect(text).toContain("| [A \\| B](https://www.notion.so/p1) | Ops |  |  |  |");
   });
 });

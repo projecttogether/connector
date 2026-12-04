@@ -7,6 +7,8 @@ export const INSTRUCTIONS = `This server connects you to an organization's own a
 
 Finding: start with get_context for a question or task (everything on a topic, ordered by the source order), or search for a quick lookup; read whole items with fetch. list_sources shows the connected apps. recent_changes shows what changed lately. find_people looks up colleagues.
 
+Lists: a Notion database (search finds it as type database) holds pages with fields such as Status, Owner or Date. To list, count or compare its pages ("open projects", "meetings this week", "tasks of Ada"), fetch the database to see its fields and options, then use query_database with filters and sorts instead of searching words.
+
 Source order: when sources disagree, the higher one wins:
 1. Purpose and rules (Handbook pages in rule spaces, IT policies)
 2. Logbook decisions in force (the newest wins)

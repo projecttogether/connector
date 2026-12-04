@@ -128,6 +128,14 @@ export const messages = defineMessages({
     notionDatabases: "Databases",
     notionDatabasesHint:
       "Each database's link (Copy link) or ID, and its level in the source order. Connector shows only pages of these databases.",
+    notionAllShared: "Every database shared with the integration",
+    notionAllSharedHint:
+      "Connector finds them itself, also the ones shared later: up to {count}, the ones edited last. Share in Notion only what everyone who may use this source may read.",
+    notionSharedLevel: "Level of the databases found",
+    notionSharedLevelHint: "Their place in the source order, unless a database below has its own.",
+    notionDatabasesOwnLevel: "Databases with their own level",
+    notionDatabasesOwnLevelHint:
+      "Optional: a database's link (Copy link) or ID, and its level, e.g. meeting notes as Logbook history.",
     notionDatabaseLink: "Link of database {number}",
     notionDatabaseLevel: "Level of database {number}",
     notionDatabaseRemove: "Remove database {number}",
