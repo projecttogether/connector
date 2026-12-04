@@ -1,6 +1,6 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { getDb } from "../db/client";
-import { groupMembers, groups, sources, users } from "../db/schema";
+import { groupMembers, groups, serviceTokenSources, sources, users } from "../db/schema";
 import { createApp } from "../http/app";
 import { issueCredential } from "../auth/credentials";
 import { encryptJson } from "../core/crypto";
@@ -9,7 +9,7 @@ import { encryptJson } from "../core/crypto";
 export async function resetDatabase() {
   await getDb().execute(sql`
     truncate table activity, items, link_requests, source_links, sources, group_members, groups, oauth_requests,
-      oauth_grants, oauth_clients, credentials, audit_log, settings, sessions, accounts, verifications,
+      oauth_grants, oauth_clients, service_token_sources, credentials, audit_log, settings, sessions, accounts, verifications,
       auth_rate_limits, users
       restart identity cascade
   `);
@@ -83,9 +83,29 @@ export async function createGroup(
   return group!;
 }
 
-/** A service or SCIM token; returns the secret. */
-export async function createAdminToken(kind: "service" | "scim", name = "Test token") {
-  const { secret } = await issueCredential(getDb(), { kind, name, userId: null, expiresAt: null });
+/**
+ * A service or SCIM token; returns the secret. A service token reads the
+ * sources of `sourceIds`; without, every source open to bots now (as the
+ * migration gave the tokens that existed before tokens had sources).
+ */
+export async function createAdminToken(
+  kind: "service" | "scim",
+  name = "Test token",
+  options: { sourceIds?: string[] } = {},
+) {
+  const { id, secret } = await issueCredential(getDb(), { kind, name, userId: null, expiresAt: null });
+  if (kind === "service") {
+    const sourceIds =
+      options.sourceIds ??
+      (await getDb().select({ id: sources.id }).from(sources).where(eq(sources.serviceAccess, true))).map(
+        (source) => source.id,
+      );
+    if (sourceIds.length > 0) {
+      await getDb()
+        .insert(serviceTokenSources)
+        .values(sourceIds.map((sourceId) => ({ credentialId: id, sourceId })));
+    }
+  }
   return secret;
 }
 

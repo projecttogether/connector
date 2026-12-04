@@ -22,11 +22,13 @@ export type UserPrincipal = {
   groupIds: string[];
 };
 
-/** A service token (bots such as the Support Agent): reads the sources opened to service tokens. */
+/** A service token (bots such as the Support Agent): reads the sources chosen for it that are open to bots. */
 export type ServicePrincipal = {
   kind: "service";
   credentialId: string;
   name: string;
+  /** IDs of the sources an admin chose for the token. */
+  sourceIds: string[];
 };
 
 export type Principal = UserPrincipal | ServicePrincipal;

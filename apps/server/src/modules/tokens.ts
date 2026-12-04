@@ -1,13 +1,24 @@
 import { Hono } from "hono";
 import { and, desc, eq, isNull } from "drizzle-orm";
-import { tokenCreateSchema, type ConnectedApp, type ConnectInfo } from "@connector/shared/api/tokens";
+import {
+  serviceTokenCreateSchema,
+  serviceTokenUpdateSchema,
+  tokenCreateSchema,
+  type ConnectedApp,
+  type ConnectInfo,
+} from "@connector/shared/api/tokens";
 import { config } from "../config";
 import { getDb } from "../db/client";
 import { credentials, oauthClients, oauthGrants } from "../db/schema";
 import type { AppEnv } from "../http/env";
 import { notFound } from "../http/errors";
 import { idParam, jsonBody, requireAdmin, requireUser, requireWebUser } from "../http/middleware";
-import { createAdminToken, listAdminTokens, revokeAdminToken } from "../auth/admin-tokens";
+import {
+  createAdminToken,
+  listAdminTokens,
+  revokeAdminToken,
+  updateServiceToken,
+} from "../auth/admin-tokens";
 import { expiryIn, issueCredential, tokenView } from "../auth/credentials";
 import { decideRequest, describeRequest, revokeGrantTokens } from "../oauth/flow";
 
@@ -130,13 +141,13 @@ router.post("/oauth/requests/:id/deny", async (c) => {
   return c.json({ redirectUrl: await decideRequest(getDb(), principal, idParam(c), false) });
 });
 
-/** Admin tokens: service tokens (bots) and SCIM tokens (identity systems). */
+/** Admin tokens: service tokens (bots, with the sources they read) and SCIM tokens (identity systems). */
 const ADMIN_TOKENS = [
-  { kind: "service", path: "/admin/service-tokens" },
-  { kind: "scim", path: "/admin/scim-tokens" },
+  { kind: "service", path: "/admin/service-tokens", createSchema: serviceTokenCreateSchema },
+  { kind: "scim", path: "/admin/scim-tokens", createSchema: tokenCreateSchema },
 ] as const;
 
-for (const { kind, path } of ADMIN_TOKENS) {
+for (const { kind, path, createSchema } of ADMIN_TOKENS) {
   router.get(path, async (c) => {
     requireAdmin(c);
     return c.json({ items: await listAdminTokens(getDb(), kind) });
@@ -144,7 +155,7 @@ for (const { kind, path } of ADMIN_TOKENS) {
 
   router.post(path, async (c) => {
     const actor = requireAdmin(c);
-    const input = await jsonBody(c, tokenCreateSchema);
+    const input = await jsonBody(c, createSchema);
     return c.json(await createAdminToken(getDb(), actor, kind, input), 201);
   });
 
@@ -154,5 +165,12 @@ for (const { kind, path } of ADMIN_TOKENS) {
     return c.body(null, 204);
   });
 }
+
+/** Which sources a service token reads; the token itself stays the same. */
+router.patch("/admin/service-tokens/:id", async (c) => {
+  const actor = requireAdmin(c);
+  const input = await jsonBody(c, serviceTokenUpdateSchema);
+  return c.json(await updateServiceToken(getDb(), actor, idParam(c), input));
+});
 
 export default router;

@@ -248,11 +248,15 @@ or apply it next.
 
 ### Tokens
 
-| Kind             | Options                                           | For                                                                                                                         |
-| ---------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `service`        | `--name <name> [--expires-in-days <days>\|never]` | Bots such as the Support Agent; stderr names the search URL                                                                 |
-| `scim`           | `--name <name> [--expires-in-days <days>\|never]` | Identity systems such as IAM; stderr names the SCIM base URL                                                                |
-| `webhook-secret` | `--source <id>`                                   | Logbook, Library and the IT Knowledge Base: a new webhook secret that replaces the one before; stderr names the webhook URL |
+| Kind             | Options                                                                    | For                                                                                                                          |
+| ---------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `service`        | `--name <name> --sources <slug\|id>[,…] [--expires-in-days <days>\|never]` | Bots such as the Support Agent: the token reads only these sources (each open to bots); stderr names them and the search URL |
+| `scim`           | `--name <name> [--expires-in-days <days>\|never]`                          | Identity systems such as IAM; stderr names the SCIM base URL                                                                 |
+| `webhook-secret` | `--source <id>`                                                            | Logbook, Library and the IT Knowledge Base: a new webhook secret that replaces the one before; stderr names the webhook URL  |
+
+`cli tokens update <id> --sources <slug|id>[,…]` changes the sources a
+service token reads, as **Edit sources** on the page does: the token stays
+the same. `cli tokens list` shows what each service token reads.
 
 Run these in the running container, with `docker compose exec`: the token
 is alone on stdout, so `> file` keeps only the token, and Docker does not log
@@ -261,7 +265,7 @@ private; `set -C` refuses to overwrite one that is there already, which would
 keep its permissions.
 
 ```sh
-(umask 077; set -C; docker compose exec -T web cli tokens create service --name "Support Agent" > token.txt)
+(umask 077; set -C; docker compose exec -T web cli tokens create service --name "IT support agent" --sources it-knowledge-base > token.txt)
 ```
 
 Without `--expires-in-days`, a token stops working after 90 days.
@@ -447,8 +451,9 @@ refused: email domain not allowed`, `… not in ACCESS_GROUPS`, `… blocked`,
   ([Identity and access](identity-and-access.md#when-someone-leaves)).
 - Keep `ADMIN_EMAILS` to one or two people.
 - Open each source only to the groups that may use the app itself, and to
-  service tokens only where everyone in the bot's audience may read it
-  ([Sources](sources.md#who-may-use-a-source)).
+  bots only where everyone in a bot's audience may read it; give each bot
+  its own service token with only its sources
+  ([Sources](sources.md#choose-what-each-bot-reads)).
 - Give Connector the narrowest credentials at each app: a Handbook service
   token, a CRM API key with the viewer role and read scopes only, a Notion
   integration that may only read content and sees only the databases

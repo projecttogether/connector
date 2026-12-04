@@ -140,7 +140,8 @@ export const messages = defineMessages({
     accessGroupsHint:
       "Comma-separated, e.g. /staff. Members (and subgroups) may use the source. Empty: everyone signed in.",
     serviceAccess: "Bots may read it",
-    serviceAccessHint: "Service tokens (e.g. the Support Agent) read the content meant for everyone.",
+    serviceAccessHint:
+      "Service tokens chosen for it (e.g. the Support Agent's) read the content meant for everyone. Choose them under Service tokens.",
     enabled: "On",
     save: "Save",
 
@@ -232,10 +233,23 @@ export const messages = defineMessages({
 
     tokensTitle: "Service tokens",
     tokensDescription:
-      "For bots such as the Support Agent: they read the sources opened to bots, only content meant for everyone, and never change anything.",
+      "For bots such as the Support Agent: each token reads only the sources chosen for it, only content meant for everyone there, and never changes anything.",
     newToken: "New service token",
     createTokenTitle: "New service token",
-    createTokenDescription: "It reads the sources opened to bots, and nothing else.",
+    createTokenDescription: "It reads only the sources you choose, and nothing else.",
+    tokenSources: "Sources it may read",
+    tokenSourcesHint: "Sources open to bots. New content in them is included without changes here.",
+    tokenSourcesNone: "No source is open to bots yet. Turn on “Bots may read it” for a source first.",
+    toSources: "Go to Sources",
+    closedToBots: "Closed to bots",
+    readsNothing: "Nothing",
+    colReads: "Reads",
+    colTokenActions: "Actions",
+    editSources: "Edit sources",
+    editSourcesOf: "Edit the sources of “{name}”",
+    editSourcesTitle: "What “{name}” reads",
+    editSourcesDescription: "The token stays the same. The bot reads the new sources from its next search.",
+    tokenSourcesSaved: "Sources saved",
     tokenNameHint: "Name it after the bot that uses it, e.g. “Support Agent”.",
     tokenCreated: "Token created",
     noTokens: "No service tokens",

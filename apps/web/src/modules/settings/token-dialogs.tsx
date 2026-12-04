@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -38,7 +38,10 @@ const messages = defineMessages({
 export const EXPIRY_OPTIONS = ["30", "90", "365", "never"] as const;
 type Expiry = (typeof EXPIRY_OPTIONS)[number];
 
-/** A form for a new token: name and expiry. `onCreate` gets days or null (never). */
+/**
+ * A form for a new token: name and expiry, and `children` for more fields
+ * (the sources of a service token). `onCreate` gets days or null (never).
+ */
 export function CreateTokenDialog(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -48,12 +51,16 @@ export function CreateTokenDialog(props: {
   pending: boolean;
   error: unknown;
   onCreate: (input: { name: string; expiresInDays: number | null }) => void;
+  children?: ReactNode;
+  /** False while the fields of `children` are not complete. */
+  ready?: boolean;
 }) {
   const t = useT(messages);
   const tc = useT(common);
   const [name, setName] = useState("");
   const [expiry, setExpiry] = useState<Expiry>("90");
   const fields = props.error instanceof ApiError ? (props.error.fields ?? {}) : {};
+  // Field messages show at their fields, here or in `children`.
   const generalError =
     props.error && !(props.error instanceof ApiError && props.error.fields) ? props.error : null;
   const submit = (event: FormEvent) => {
@@ -112,6 +119,7 @@ export function CreateTokenDialog(props: {
               </SelectContent>
             </Select>
           </Field>
+          {props.children}
           {generalError ? (
             <Alert variant="destructive">
               <AlertDescription>{errorMessage(generalError)}</AlertDescription>
@@ -126,7 +134,7 @@ export function CreateTokenDialog(props: {
             >
               {tc("cancel")}
             </Button>
-            <Button type="submit" disabled={props.pending || name.trim() === ""}>
+            <Button type="submit" disabled={props.pending || name.trim() === "" || props.ready === false}>
               {props.pending ? <Spinner /> : null}
               {t("create")}
             </Button>

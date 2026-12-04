@@ -111,7 +111,8 @@ PostgreSQL holds everything (`apps/server/src/db/schema/`).
   links in progress (hashed state, encrypted PKCE verifier).
 - `credentials`: personal tokens (`cn_pat_`), service tokens (`cn_svc_`),
   SCIM tokens (`cn_scim_`), OAuth access and refresh tokens (`cn_at_`,
-  `cn_rt_`), as SHA-256 hashes. `oauth_clients`, `oauth_grants`,
+  `cn_rt_`), as SHA-256 hashes. `service_token_sources`: the sources an
+  admin chose for each service token. `oauth_clients`, `oauth_grants`,
   `oauth_requests`: the OAuth server.
 - `activity`: what agents, personal tokens and bots asked (no results).
   `audit_log`: admin changes and directory changes, never secrets.
@@ -123,7 +124,8 @@ PostgreSQL holds everything (`apps/server/src/db/schema/`).
 (`mayUse`): enabled, and for a person no access groups or one of them
 (`directory/groups.ts`, `inAnyGroup`: subgroups count; for the IT Knowledge
 Base `inAnyGroupExactly`, as its site checks them); for a service token
-`service_access`. Adapters run only through `sources/use.ts`: `useSources`
+`service_access` and the source chosen for the token
+(`service_token_sources`, loaded with the token in `auth/credentials.ts`). Adapters run only through `sources/use.ts`: `useSources`
 and `useSource` check `mayUse` themselves, so `fetch` of a closed source
 answers 404 like an unknown item; admin pages and the worker use
 `administerSource`, as Connector itself with the source's own credentials,

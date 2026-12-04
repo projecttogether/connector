@@ -279,6 +279,27 @@ export const credentials = pgTable(
   ],
 );
 
+/**
+ * The sources a service token may read, chosen by an admin. The token reads
+ * a source only while it is also open to bots (`sources.service_access`).
+ */
+export const serviceTokenSources = pgTable(
+  "service_token_sources",
+  {
+    credentialId: uuid("credential_id")
+      .notNull()
+      .references(() => credentials.id, { onDelete: "cascade" }),
+    sourceId: uuid("source_id")
+      .notNull()
+      .references(() => sources.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.credentialId, table.sourceId] }),
+    index("idx_service_token_sources_source").on(table.sourceId),
+  ],
+);
+
 /** Apps that may ask people to connect them (OAuth clients): registered or by metadata document. */
 export const oauthClients = pgTable("oauth_clients", {
   id: uuid("id").primaryKey().defaultRandom(),

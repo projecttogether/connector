@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { resetConfigForTests } from "../config";
 import { getDb } from "../db/client";
 import { credentials, oauthGrants, users } from "../db/schema";
-import { createToken, createUser, request, resetDatabase, testApp } from "../test/helpers";
+import { createSource, createToken, createUser, request, resetDatabase, testApp } from "../test/helpers";
 
 vi.mock("../auth/resolve", () => import("../test/resolve-mock"));
 
@@ -147,9 +147,10 @@ describe("agents and their person's access", () => {
 
   it("keeps service tokens apart from the admin who created them", async () => {
     const admin = await createUser({ isAdmin: true });
+    const logbook = await createSource({ kind: "logbook", name: "Logbook", config: {}, serviceAccess: true });
     const created = await request("POST", "/api/v1/admin/service-tokens", {
       userId: admin.id,
-      body: { name: "Support bot", expiresInDays: null },
+      body: { name: "Support bot", expiresInDays: null, sourceIds: [logbook.id] },
     });
     await lastSignedIn(admin.id, 400);
     expect((await request("GET", "/api/v1/sources", { token: created.body.secret })).status).toBe(200);

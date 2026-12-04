@@ -23,7 +23,7 @@ its source, and orders results by which source wins when they disagree.
 - **Permissions before content.** Each source is open to everyone signed in
   or to some groups; each app's own rules apply on top (Library team notes,
   CRM sharing, Handbook drafts). Agents act as their person, never as
-  admins. Bots read only sources opened to them.
+  admins. Each bot reads only the sources an admin chose for its token.
 - **Agents draft, people publish.** Agents propose Handbook changes as the
   person; editors review and merge them in Handbook.
 - **Open standards.** OpenID Connect sign-in (Keycloak or any provider),

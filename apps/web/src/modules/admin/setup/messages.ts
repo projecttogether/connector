@@ -68,7 +68,8 @@ export const messages = defineMessages({
     allowLinking: "People may link their Handbook account",
     allowLinkingHint: "Their agents then see their drafts and can propose changes in their name.",
     serviceAccess: "Bots may read it",
-    serviceAccessHint: "Service tokens (e.g. the Support Agent) read the content meant for everyone.",
+    serviceAccessHint:
+      "Service tokens chosen for it (e.g. the Support Agent's) read the content meant for everyone. Choose them under Service tokens.",
     ruleSections: "Rule sections",
     ruleSectionsHint:
       "Sections whose pages hold rules staff must follow, comma-separated, e.g. policies: their pages rank first, above decisions. A section is a folder of the knowledge base, e.g. docs/policies.",
@@ -165,14 +166,14 @@ export const messages = defineMessages({
     iamConnectedText: "Last request {when}",
 
     // Support Agent.
-    botsTitle: "Choose what the bot may read",
+    botsTitle: "Open sources to bots",
     botsText:
-      "Bots read only what is meant for everyone: no team notes, no drafts, and nothing of sources closed to bots.",
+      "Bots read only what is meant for everyone: no team notes, no drafts, and nothing of sources closed to bots. Each bot then reads only the sources chosen for its token.",
     botsNone: "Connect a source first.",
     botAccess: "{name}: bots may read it",
     serviceTokenTitle: "Create a service token",
     serviceTokenText:
-      "The Support Agent sends it with every search. It reads the sources chosen above and expires in a year.",
+      "Choose what this bot reads, e.g. only the IT Knowledge Base for an IT support agent. The Support Agent sends the token with every search; it expires in a year. Its sources can change later under Service tokens.",
     serviceTokenExisting:
       "{count} service tokens exist. Connector shows a token only when it is created; create a new one if the bot needs it.",
     serviceTokenExisting_one:

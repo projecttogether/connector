@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import type { ServiceToken, TokenCreated } from "@connector/shared/api/tokens";
@@ -22,6 +22,7 @@ import {
   useUpdateSource,
   type TokenKind,
 } from "../api";
+import { fieldError, TokenSourcesField } from "../token-sources";
 import { messages } from "./messages";
 import { CopyRow, GuideStep, Outcome, withLink } from "./steps";
 
@@ -37,7 +38,7 @@ function lastUse(tokens: ServiceToken[], created: TokenCreated | null): string |
   return tokens.find((token) => token.id === created.id)?.lastUsedAt ?? null;
 }
 
-/** Creates a token of `kind` (shown once) and waits until it is used. */
+/** Creates a token of `kind` (shown once) and waits until it is used. A service token reads `sourceIds`. */
 function useGuideToken(kind: TokenKind, name: string) {
   const [created, setCreated] = useState<TokenCreated | null>(null);
   const tokens = useAdminTokens(kind, {
@@ -50,16 +51,22 @@ function useGuideToken(kind: TokenKind, name: string) {
     items,
     created,
     usedAt: lastUse(items, created),
-    create: () =>
+    create: (sourceIds?: string[]) =>
       create.mutate(
-        { name, expiresInDays: GUIDE_TOKEN_DAYS },
-        { onSuccess: setCreated, onError: (error) => toast.error(errorMessage(error)) },
+        { name, expiresInDays: GUIDE_TOKEN_DAYS, ...(sourceIds ? { sourceIds } : {}) },
+        {
+          onSuccess: setCreated,
+          onError: (error) => {
+            if (!fieldError(error, "sourceIds")) toast.error(errorMessage(error));
+          },
+        },
       ),
     creating: create.isPending,
+    error: create.error,
   };
 }
 
-/** The new token, shown once, or a note that tokens exist. */
+/** The new token, shown once, or a note that tokens exist; `children` are its fields before. */
 function TokenStep(props: {
   number: number;
   title: string;
@@ -67,6 +74,10 @@ function TokenStep(props: {
   existing: string;
   createLabel: string;
   token: ReturnType<typeof useGuideToken>;
+  onCreate: () => void;
+  children?: ReactNode;
+  /** False while the fields of `children` are not complete. */
+  ready?: boolean;
 }) {
   const t = useT(messages);
   const { token } = props;
@@ -85,11 +96,12 @@ function TokenStep(props: {
       ) : (
         <>
           {token.items.length > 0 ? <p className="text-muted-foreground text-sm">{props.existing}</p> : null}
+          {props.children}
           <Button
             type="button"
             variant={token.items.length > 0 ? "outline" : "default"}
-            disabled={token.creating}
-            onClick={token.create}
+            disabled={token.creating || props.ready === false}
+            onClick={props.onCreate}
           >
             {token.creating ? <Spinner /> : null}
             {props.createLabel}
@@ -177,6 +189,7 @@ export function IamGuide() {
         existing={t("scimTokenExisting", { count: token.items.length })}
         createLabel={t("createScimToken")}
         token={token}
+        onCreate={() => token.create()}
       />
       <GuideStep number={3} title={t("iamTitle")} done={Boolean(token.usedAt)}>
         <p className="text-sm">{withLink(t("iamText"), <strong>{t("iamLink")}</strong>)}</p>
@@ -230,6 +243,7 @@ export function SupportAgentGuide() {
   const sources = useAdminSources();
   const update = useUpdateSource();
   const token = useGuideToken("service", "Support Agent");
+  const [chosen, setChosen] = useState<string[]>([]);
   const appUrl = useConnectInfo().data?.appUrl ?? window.location.origin;
   if (sources.isLoading || token.tokens.isLoading) return <LoadingState />;
   if (sources.isError || !sources.data)
@@ -274,7 +288,17 @@ export function SupportAgentGuide() {
         existing={t("serviceTokenExisting", { count: token.items.length })}
         createLabel={t("createServiceToken")}
         token={token}
-      />
+        onCreate={() => token.create(chosen)}
+        ready={chosen.length > 0}
+      >
+        <TokenSourcesField
+          sources={enabled}
+          value={chosen}
+          onChange={setChosen}
+          error={fieldError(token.error, "sourceIds")}
+          disabled={token.creating}
+        />
+      </TokenStep>
       <GuideStep number={3} title={t("agentTitle")} done={Boolean(token.usedAt)}>
         <p className="text-sm">{t("agentText")}</p>
         <div className="space-y-2">

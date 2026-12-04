@@ -147,6 +147,9 @@ test("an admin connects IAM and the Support Agent with their guides", async ({ b
   await ada.goto(`${APP}/admin/setup/support-agent`);
   await ada.getByRole("switch", { name: "Logbook: bots may read it" }).click();
   await expect(ada.getByRole("switch", { name: "Logbook: bots may read it" })).toBeChecked();
+  // The token reads only the sources chosen for it.
+  await expect(ada.getByRole("button", { name: "Create service token" })).toBeDisabled();
+  await ada.getByRole("checkbox", { name: "Logbook" }).check();
   await ada.getByRole("button", { name: "Create service token" }).click();
   const serviceToken = await ada.getByTestId("guide-token").inputValue();
   await expect(ada.getByTestId("knowledge-url")).toHaveText(`${APP}/api/v1/knowledge/search`);
