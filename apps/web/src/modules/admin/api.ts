@@ -8,7 +8,12 @@ import type {
   WebhookSecretCreated,
 } from "@connector/shared/api/sources";
 import type { AdminStatus } from "@connector/shared/api/status";
-import type { ServiceToken, TokenCreate, TokenCreated } from "@connector/shared/api/tokens";
+import type {
+  ServiceToken,
+  ServiceTokenUpdate,
+  TokenCreate,
+  TokenCreated,
+} from "@connector/shared/api/tokens";
 import type {
   ActivityEntry,
   DirectoryStatus,
@@ -30,7 +35,7 @@ export const adminKeys = {
     ["admin", "activity", { q, limit, offset }] as const,
 };
 
-/** Refreshes the admin list, the status and what people see of sources. */
+/** Refreshes the admin list, the status, what people see of sources, and the sources of service tokens. */
 function useRefreshSources() {
   const client = useQueryClient();
   return () =>
@@ -38,6 +43,7 @@ function useRefreshSources() {
       client.invalidateQueries({ queryKey: adminKeys.sources }),
       client.invalidateQueries({ queryKey: adminKeys.status }),
       client.invalidateQueries({ queryKey: ["sources"] }),
+      client.invalidateQueries({ queryKey: adminKeys.tokens("service") }),
     ]);
 }
 
@@ -61,12 +67,15 @@ export function useHandbookSpaces(id: string | null) {
 }
 
 /** The sources as admins see them; `poll` refreshes them while it returns an interval (e.g. waiting for a delivery). */
-export function useAdminSources(options: { poll?: (items: Source[]) => number | false } = {}) {
-  const { poll } = options;
+export function useAdminSources(
+  options: { poll?: (items: Source[]) => number | false; enabled?: boolean } = {},
+) {
+  const { poll, enabled = true } = options;
   return useQuery({
     queryKey: adminKeys.sources,
     queryFn: ({ signal }) => api.get<{ items: Source[] }>("/admin/sources", undefined, signal),
     refetchInterval: poll ? (query) => poll(query.state.data?.items ?? []) : undefined,
+    enabled,
   });
 }
 
@@ -157,15 +166,27 @@ export function useAdminTokens(
   });
 }
 
+/** A new token; a service token needs `sourceIds`, the sources it may read. */
 export function useCreateAdminToken(kind: TokenKind) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: TokenCreate) => api.post<TokenCreated>(`/admin/${kind}-tokens`, input),
+    mutationFn: (input: TokenCreate & { sourceIds?: string[] }) =>
+      api.post<ServiceToken & TokenCreated>(`/admin/${kind}-tokens`, input),
     onSettled: () =>
       Promise.all([
         client.invalidateQueries({ queryKey: adminKeys.tokens(kind) }),
         client.invalidateQueries({ queryKey: adminKeys.status }),
       ]),
+  });
+}
+
+/** Changes the sources a service token reads. */
+export function useUpdateServiceToken() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ServiceTokenUpdate & { id: string }) =>
+      api.patch<ServiceToken>(`/admin/service-tokens/${input.id}`, { sourceIds: input.sourceIds }),
+    onSettled: () => client.invalidateQueries({ queryKey: adminKeys.tokens("service") }),
   });
 }
 

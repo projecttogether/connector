@@ -26,16 +26,45 @@ export const tokenCreatedSchema = tokenSchema.extend({ secret: z.string() });
 export type TokenCreated = z.infer<typeof tokenCreatedSchema>;
 
 /**
- * A service token for bots such as the Support Agent (read only, sources
- * opened to service tokens), or a SCIM token for an identity system such as
- * IAM (admins).
+ * A source a service token may read. It reads it only while the source is
+ * on (`enabled`) and open to bots (`serviceAccess`).
+ */
+export const tokenSourceSchema = z.object({
+  id: idSchema,
+  slug: z.string(),
+  name: z.string(),
+  enabled: z.boolean(),
+  serviceAccess: z.boolean(),
+});
+export type TokenSource = z.infer<typeof tokenSourceSchema>;
+
+/**
+ * A service token for bots such as the Support Agent (read only, the sources
+ * chosen for it), or a SCIM token for an identity system such as IAM
+ * (admins).
  */
 export const serviceTokenSchema = tokenSchema.extend({
   createdBy: z.string().nullable(),
+  /** Service tokens: the sources it may read, in the source order. SCIM tokens: none. */
+  sources: z.array(tokenSourceSchema),
 });
 export type ServiceToken = z.infer<typeof serviceTokenSchema>;
 export const serviceTokenListSchema = z.object({ items: z.array(serviceTokenSchema) });
 export const serviceTokenCreatedSchema = serviceTokenSchema.extend({ secret: z.string() });
+
+/** The sources a service token may read: each must be open to bots (_Bots may read it_). */
+const tokenSourceIdsSchema = z
+  .array(idSchema, { error: "Choose at least one source" })
+  .min(1, "Choose at least one source")
+  .max(1000)
+  .transform((ids) => [...new Set(ids)]);
+
+export const serviceTokenCreateSchema = tokenCreateSchema.extend({ sourceIds: tokenSourceIdsSchema });
+export type ServiceTokenCreate = z.infer<typeof serviceTokenCreateSchema>;
+
+/** Changes the sources of a service token; the token itself stays the same. */
+export const serviceTokenUpdateSchema = z.object({ sourceIds: tokenSourceIdsSchema });
+export type ServiceTokenUpdate = z.infer<typeof serviceTokenUpdateSchema>;
 
 /** An app connected through OAuth (Claude, ChatGPT, Le Chat, …). */
 export const connectedAppSchema = z.object({

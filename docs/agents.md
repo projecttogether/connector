@@ -53,9 +53,11 @@ draft.
 Bots without a person, such as the
 [Support Agent](https://github.com/projecttogether/support-agent), use a service
 token (`cn_svc_…`, **Administration → Service tokens**, or on the
-[command line](deployment.md#tokens)). They read only
-sources opened to service tokens, and only content meant for everyone there
-(no team notes); they cannot look up people or propose changes.
+[command line](deployment.md#tokens)). Each token reads only the sources an
+admin chose for it that are open to bots
+([Choose what each bot reads](sources.md#choose-what-each-bot-reads)), and
+only content meant for everyone there (no team notes); they cannot look up
+people or propose changes.
 
 The knowledge API follows the Support Agent's knowledge source contract:
 
@@ -118,5 +120,5 @@ or token names ([Identity and access](identity-and-access.md#roles)).
   still try to steer an agent. Agents should cite and let people decide.
 - Proposals go through Handbook's review; Connector never publishes.
 - Give each agent the least it needs: a person's agent sees what the
-  person sees; open sources to service tokens only where everyone in the
-  bot's audience may read them.
+  person sees; give a bot's token only the sources everyone in the bot's
+  audience may read, and one token per bot.

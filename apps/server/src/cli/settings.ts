@@ -55,7 +55,7 @@ export function parse(args: string[], options: ParseArgsOptionsConfig, usage: st
   return parsed.values as OptionValues;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** An ID as the lists show it (a UUID). The message does not repeat it. */
 export function entryId(value: string | boolean | undefined, usage: string): string {

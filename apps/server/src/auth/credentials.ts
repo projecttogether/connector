@@ -3,7 +3,7 @@ import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import type { Token } from "@connector/shared/api/tokens";
 import { config } from "../config";
 import type { DbOrTx } from "../db/client";
-import { credentials, oauthClients, oauthGrants, users } from "../db/schema";
+import { credentials, oauthClients, oauthGrants, serviceTokenSources, users } from "../db/schema";
 import { AppError } from "../http/errors";
 import { groupsOfUser } from "../directory/groups";
 import { logger } from "../logger";
@@ -13,7 +13,7 @@ import type { Principal } from "./principal";
  * Credentials of agents and integrations. Only SHA-256 hashes are stored;
  * the token itself is shown once. Prefixes tell the kinds apart:
  *   cn_pat_  personal access token (acts as its owner, as an agent)
- *   cn_svc_  service token (bots: reads the sources opened to service tokens)
+ *   cn_svc_  service token (bots: reads the sources chosen for it that are open to bots)
  *   cn_scim_ SCIM token (identity systems: writes people and groups at /scim/v2)
  *   cn_at_   access token of a connected app (OAuth)
  *   cn_rt_   refresh token of a connected app (OAuth)
@@ -216,7 +216,18 @@ export async function resolveBearer(db: DbOrTx, token: string): Promise<Principa
     if (row.grantId)
       await db.update(oauthGrants).set({ lastUsedAt: now }).where(eq(oauthGrants.id, row.grantId));
   }
-  if (row.kind === "service") return { kind: "service", credentialId: row.id, name: row.name };
+  if (row.kind === "service") {
+    const chosen = await db
+      .select({ sourceId: serviceTokenSources.sourceId })
+      .from(serviceTokenSources)
+      .where(eq(serviceTokenSources.credentialId, row.id));
+    return {
+      kind: "service",
+      credentialId: row.id,
+      name: row.name,
+      sourceIds: chosen.map((source) => source.sourceId),
+    };
+  }
   if (!row.user) return null;
   if (row.kind === "oauth_access" && (!row.grantId || row.grantRevokedAt)) return null;
   const access = agentAccess(row.user, now);

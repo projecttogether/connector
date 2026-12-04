@@ -12,8 +12,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Source } from "@connector/shared/api/sources";
 import type { AdminStatus } from "@connector/shared/api/status";
+import type { ServiceToken } from "@connector/shared/api/tokens";
 import type { Me, Person } from "@connector/shared/api/users";
 import { AdminPeoplePage } from "./people-page";
+import { AdminServiceTokensPage } from "./service-tokens-page";
 import { SetupPage } from "./setup/setup-page";
 import { AdminSourcesPage } from "./sources-page";
 import { AdminStatusPage } from "./status-page";
@@ -590,6 +592,125 @@ describe("setup guides", () => {
     expect(screen.getByText("Waiting for IAM's first request…")).toBeInTheDocument();
     tokens = [{ ...token, lastUsedAt: new Date().toISOString() }];
     expect(await screen.findByText("IAM is connected", undefined, { timeout: 5000 })).toBeInTheDocument();
+  });
+});
+
+describe("admin service tokens", () => {
+  const itBot: ServiceToken = {
+    id: "0b5a3e5e-3c1f-4d8e-9f3a-141414141414",
+    name: "IT bot",
+    prefix: "cn_svc_it00",
+    lastUsedAt: null,
+    expiresAt: null,
+    createdAt: "2026-11-19T10:00:00.000Z",
+    createdBy: "ada@example.org",
+    sources: [
+      { id: handbook.id, slug: "handbook", name: "Handbook", enabled: true, serviceAccess: true },
+      { id: notion.id, slug: "notion", name: "Notion", enabled: true, serviceAccess: false },
+    ],
+  };
+
+  it("shows what each token reads, and creates one for the chosen sources only", async () => {
+    let posted: unknown;
+    routeFetch({
+      "GET /api/v1/admin/service-tokens": { items: [itBot] },
+      "GET /api/v1/admin/sources": { items: [handbook, notion, logbook] },
+      "POST /api/v1/admin/service-tokens": (init?: RequestInit) => {
+        posted = JSON.parse(String(init?.body));
+        return { ...itBot, name: "HR bot", secret: "cn_svc_new_secret" };
+      },
+    });
+    renderAt("/admin/service-tokens", () => <AdminServiceTokensPage />);
+    const reads = await screen.findByTestId(`reads-${itBot.id}`);
+    expect(reads).toHaveTextContent("Handbook");
+    expect(within(reads).getByText("Notion")).toBeInTheDocument();
+    expect(within(reads).getByText("Closed to bots")).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "New service token" }));
+    const dialog = await screen.findByRole("dialog");
+    // Only sources open to bots can be chosen.
+    expect(
+      within(dialog)
+        .getAllByRole("checkbox")
+        .map((box) => box.getAttribute("aria-label")),
+    ).toEqual(["Handbook"]);
+    await user.type(within(dialog).getByLabelText("Name"), "HR bot");
+    const create = within(dialog).getByRole("button", { name: "Create token" });
+    expect(create).toBeDisabled();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Handbook" }));
+    await user.click(create);
+    expect(await screen.findByText("Copy your token now")).toBeInTheDocument();
+    expect(posted).toEqual({ name: "HR bot", expiresInDays: 90, sourceIds: [handbook.id] });
+  });
+
+  it("changes the sources of a token later; one closed to bots since can be removed", async () => {
+    let patched: unknown;
+    const openLogbook = { ...logbook, serviceAccess: true };
+    routeFetch({
+      "GET /api/v1/admin/service-tokens": { items: [itBot] },
+      "GET /api/v1/admin/sources": { items: [handbook, notion, openLogbook] },
+      [`PATCH /api/v1/admin/service-tokens/${itBot.id}`]: (init?: RequestInit) => {
+        patched = JSON.parse(String(init?.body));
+        return itBot;
+      },
+    });
+    renderAt("/admin/service-tokens", () => <AdminServiceTokensPage />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit the sources of “IT bot”" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("What “IT bot” reads")).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: "Handbook" })).toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "Notion" })).toBeChecked();
+    expect(within(dialog).getByText("Closed to bots")).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: "Logbook" })).not.toBeChecked();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Notion" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Logbook" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(patched).toEqual({ sourceIds: [handbook.id, logbook.id] });
+  });
+
+  it("connects the Support Agent with a token for the sources chosen in the guide", async () => {
+    let posted: unknown;
+    let tokens: ServiceToken[] = [];
+    let sourceList = [handbook, { ...logbook, serviceAccess: true }, notion];
+    routeFetch({
+      "GET /api/v1/admin/sources": () => ({ items: sourceList }),
+      [`PATCH /api/v1/admin/sources/${logbook.id}`]: (init?: RequestInit) => {
+        const update = JSON.parse(String(init?.body)) as { serviceAccess: boolean };
+        sourceList = sourceList.map((source) =>
+          source.id === logbook.id ? { ...source, ...update } : source,
+        );
+        return sourceList.find((source) => source.id === logbook.id);
+      },
+      "GET /api/v1/admin/service-tokens": () => ({ items: tokens }),
+      "POST /api/v1/admin/service-tokens": (init?: RequestInit) => {
+        posted = JSON.parse(String(init?.body));
+        const created = { ...itBot, name: "Support Agent", sources: [] };
+        tokens = [created];
+        return { ...created, secret: "cn_svc_guide_secret" };
+      },
+      "GET /api/v1/connect-info": {
+        appUrl: "https://connector.example.org",
+        mcpUrl: "https://connector.example.org/mcp",
+      },
+    });
+    renderAt("/admin/setup/support-agent", () => (
+      <SetupPage app="support-agent" onCreated={() => undefined} />
+    ));
+    const user = userEvent.setup();
+    const create = await screen.findByRole("button", { name: "Create service token" });
+    expect(create).toBeDisabled();
+    expect(screen.queryByRole("checkbox", { name: "Notion" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Logbook" }));
+    await user.click(screen.getByRole("checkbox", { name: "Handbook" }));
+    // Closed to bots in step 1 after it was ticked: it leaves the choice.
+    await user.click(screen.getByRole("switch", { name: "Logbook: bots may read it" }));
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Logbook" })).not.toBeInTheDocument());
+    await user.click(create);
+    expect(await screen.findByTestId("guide-token")).toHaveValue("cn_svc_guide_secret");
+    expect(posted).toEqual({ name: "Support Agent", expiresInDays: 365, sourceIds: [handbook.id] });
   });
 });
 

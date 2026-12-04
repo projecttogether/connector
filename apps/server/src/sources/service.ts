@@ -329,10 +329,10 @@ export async function rotateWebhookSecret(
   return { webhookSecret, createdAt: new Date(after!.ms).toISOString() };
 }
 
-/** Whether a caller may use a source (enabled; open to them or to service tokens). */
+/** Whether a caller may use a source (enabled; open to them, or open to bots and chosen for the service token). */
 export function mayUse(principal: Principal, row: SourceRow): boolean {
   if (!row.enabled) return false;
-  if (principal.kind === "service") return row.serviceAccess;
+  if (principal.kind === "service") return row.serviceAccess && principal.sourceIds.includes(row.id);
   if (row.accessGroups.length === 0) return true;
   const member = EXACT_GROUP_KINDS.has(row.kind as SourceKind) ? inAnyGroupExactly : inAnyGroup;
   return member(principal.groups, row.accessGroups);

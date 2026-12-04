@@ -11,7 +11,7 @@ groups and tokens.
 | Everyone signed in                      | Search, read and get context from the sources open to them; look up colleagues; link their Handbook account; connect agents.                                                                 |
 | Admin                                   | Also: connect sources and decide who may use them; people, groups, the directory; service and SCIM tokens; the audit and activity logs. Admins search a source only when it is open to them. |
 | Agent (personal token or connected app) | Acts as its person: the same sources and items; proposes Handbook changes for review; never administers.                                                                                     |
-| Service token                           | Bots such as the Support Agent: reads only sources opened to service tokens, and only content meant for everyone there.                                                                      |
+| Service token                           | Bots such as the Support Agent: reads only the sources an admin chose for it that are open to bots, and only content meant for everyone there.                                               |
 | SCIM token                              | Identity systems such as IAM: people and groups at `/scim/v2`, nothing else.                                                                                                                 |
 | Operator (`cli` on the server)          | Connects sources and manages service and SCIM tokens as an admin does ([Deployment](deployment.md#settings-from-the-command-line)); the audit log names the `operator`. Never over HTTP.     |
 

@@ -9,7 +9,7 @@ import { logger } from "../logger";
 import { SERVER_ROOT } from "../paths";
 import { signatureOf } from "../sources/webhooks";
 import { bearerOf, startFakeApp, type FakeApp } from "../test/fake-app";
-import { createToken, createUser, request, resetDatabase, testApp } from "../test/helpers";
+import { createSource, createToken, createUser, request, resetDatabase, testApp } from "../test/helpers";
 import { runCli } from "./main";
 
 vi.mock("../auth/resolve", () => import("../test/resolve-mock"));
@@ -374,8 +374,19 @@ describe("cli tokens create webhook-secret", () => {
 describe("cli tokens", () => {
   it("creates service tokens, alone on stdout, lists and revokes them", async () => {
     expect((await cli(["tokens", "list"])).stdout).toBe("No service or SCIM tokens.\n");
+    const logbook = await createSource({ kind: "logbook", name: "Logbook", config: {}, serviceAccess: true });
     const issued = await cli(
-      ["tokens", "create", "service", "--name", "Support bot", "--expires-in-days", "365"],
+      [
+        "tokens",
+        "create",
+        "service",
+        "--name",
+        "Support bot",
+        "--sources",
+        "logbook",
+        "--expires-in-days",
+        "365",
+      ],
       undefined,
       { issues: true },
     );
@@ -386,7 +397,7 @@ describe("cli tokens", () => {
     const expires = row!.expiresAt!.toISOString().slice(0, 10);
     expect(issued.stderr).toBe(
       `Created Support bot. ID: ${row!.id}, expires: ${expires}. ` +
-        "Search URL for bots: http://localhost:3000/api/v1/knowledge/search\n",
+        "Reads logbook. Search URL for bots: http://localhost:3000/api/v1/knowledge/search\n",
     );
     expect(row).toMatchObject({ kind: "service", name: "Support bot", createdById: null });
     expect(row!.tokenHash).not.toContain(token);
@@ -398,18 +409,56 @@ describe("cli tokens", () => {
       actorUserId: null,
       actorEmail: "operator",
       entityId: row!.id,
-      summary: "Created the service token “Support bot” (cli tokens create service)",
+      summary: "Created the service token “Support bot” to read Logbook (cli tokens create service)",
     });
 
     const listed = await cli(["tokens", "list"]);
     expect(listed.stdout).toMatch(
       new RegExp(
-        `^service ${row!.id} {2}active {6}Support bot; cn_svc_.{4}…; created \\d{4}-\\d\\d-\\d\\d by Operator; last used \\d{4}-\\d\\d-\\d\\d; expires ${expires}\n$`,
+        `^service ${row!.id} {2}active {6}Support bot; cn_svc_.{4}…; reads logbook; created \\d{4}-\\d\\d-\\d\\d by Operator; last used \\d{4}-\\d\\d-\\d\\d; expires ${expires}\n$`,
       ),
     );
     expect((await cli(["tokens", "list", "--json"])).json()).toEqual([
-      expect.objectContaining({ kind: "service", id: row!.id, createdBy: "Operator" }),
+      expect.objectContaining({
+        kind: "service",
+        id: row!.id,
+        createdBy: "Operator",
+        sources: [expect.objectContaining({ id: logbook.id, slug: "logbook" })],
+      }),
     ]);
+
+    // Its sources change later, by slug or ID; the token stays the same.
+    const itkb = await createSource({
+      kind: "itkb",
+      name: "IT Knowledge Base",
+      config: { baseUrl: "https://it.example.org" },
+      serviceAccess: true,
+    });
+    expect(await cli(["tokens", "update", row!.id, "--sources", `${itkb.id},logbook`])).toMatchObject({
+      code: 0,
+      stdout: "",
+      stderr: "Support bot reads itkb, logbook.\n",
+    });
+    expect(
+      (await request("GET", "/api/v1/sources", { token })).body.items.map(
+        (item: { slug: string }) => item.slug,
+      ),
+    ).toEqual(["itkb", "logbook"]);
+    expect((await auditEntries("service_token.update"))[0]).toMatchObject({
+      actorEmail: "operator",
+      summary: `Changed what the service token “Support bot” reads: added IT Knowledge Base (cli tokens update ${row!.id})`,
+    });
+    expect(await cli(["tokens", "update", row!.id, "--sources", "itkb,nope"])).toMatchObject({
+      code: 1,
+      stderr: "No source has the slug or ID “nope” (cli settings list shows them)\n",
+    });
+    expect(await cli(["tokens", "update", row!.id])).toMatchObject({
+      code: 1,
+      stderr: "Check the highlighted fields\n  sourceIds: Choose at least one source\n",
+    });
+    expect((await cli(["tokens", "update", NO_ID, "--sources", "itkb"])).stderr).toBe(
+      "No such service token\n",
+    );
 
     expect(await cli(["tokens", "revoke", row!.id])).toMatchObject({
       code: 0,
@@ -448,8 +497,21 @@ describe("cli tokens", () => {
     expect(await cli(["tokens", "create", "service", "--name", " "])).toMatchObject({
       code: 1,
       stdout: "",
-      stderr: "Check the highlighted fields\n  name: Add a name, e.g. the agent that uses it\n",
+      stderr:
+        "Check the highlighted fields\n  name: Add a name, e.g. the agent that uses it\n" +
+        "  sourceIds: Choose at least one source\n",
     });
+    const closed = await createSource({ kind: "library", name: "Library", config: {} });
+    expect(
+      await cli(["tokens", "create", "service", "--name", "Bot", "--sources", closed.slug]),
+    ).toMatchObject({
+      code: 1,
+      stdout: "",
+      stderr:
+        "Check the highlighted fields\n" +
+        "  sourceIds: “Library” is not open to bots. Turn on “Bots may read it” for it first.\n",
+    });
+    expect((await cli(["tokens", "create", "scim", "--name", "IAM", "--sources", "library"])).code).toBe(2);
     expect(
       await cli(["tokens", "create", "service", "--name", "Bot", "--expires-in-days", "0"]),
     ).toMatchObject({

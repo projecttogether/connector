@@ -31,12 +31,14 @@ Settings:
   cli settings remove sources --id <id>           remove a source and everything Connector kept of it
 
 Tokens (a new one goes to stdout alone, once; notes go to stderr):
-  cli tokens create service --name <name> [--expires-in-days <days>|never]
-                                                  for a bot such as the Support Agent
+  cli tokens create service --name <name> --sources <slug|id>[,…] [--expires-in-days <days>|never]
+                                                  for a bot such as the Support Agent: it reads
+                                                  only these sources (each open to bots)
   cli tokens create scim --name <name> [--expires-in-days <days>|never]
                                                   for an identity system such as IAM
   cli tokens create webhook-secret --source <id>  for a Logbook, Library or IT Knowledge Base; replaces the one before
   cli tokens list [--json]                        the service and SCIM tokens
+  cli tokens update <id> --sources <slug|id>[,…]  change the sources a service token reads
   cli tokens revoke <id>                          end a service or SCIM token for good
 
   cli help                                        this text

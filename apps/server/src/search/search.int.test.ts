@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { getDb } from "../db/client";
-import { activity } from "../db/schema";
+import { activity, sources } from "../db/schema";
 import { resetConfigForTests } from "../config";
 import { upsertItem } from "../sources/index-store";
 import { logbookItem } from "../sources/logbook";
@@ -543,5 +544,39 @@ describe("federated search", () => {
     expect((await request("POST", "/api/v1/knowledge/search", { body: { query: "remote" } })).status).toBe(
       401,
     );
+  });
+
+  it("gives each bot only the sources chosen for its token, also when an admin changes them", async () => {
+    const { handbookSource } = await setup();
+    const [logbook] = await getDb().select().from(sources).where(eq(sources.slug, "logbook"));
+    const admin = await createUser({ isAdmin: true });
+    const created = await request("POST", "/api/v1/admin/service-tokens", {
+      userId: admin.id,
+      body: { name: "Logbook bot", sourceIds: [logbook!.id] },
+    });
+    const bot = created.body.secret as string;
+    const origins = async () => {
+      const response = await request("POST", "/api/v1/knowledge/search", {
+        token: bot,
+        body: { query: "remote", limit: 20 },
+      });
+      expect(response.status).toBe(200);
+      return [...new Set(response.body.results.map((result: { url: string }) => new URL(result.url).origin))];
+    };
+    // Handbook and Library are open to bots too, but not to this one.
+    expect(await origins()).toEqual(["https://logbook.example.org"]);
+    expect((await request("GET", `/api/v1/items/handbook:page:${PAGE_ID}`, { token: bot })).status).toBe(404);
+
+    await request("PATCH", `/api/v1/admin/service-tokens/${created.body.id}`, {
+      userId: admin.id,
+      body: { sourceIds: [logbook!.id, handbookSource.id] },
+    });
+    expect((await origins()).sort()).toEqual([handbook.url, "https://logbook.example.org"].sort());
+    expect((await request("GET", `/api/v1/items/handbook:page:${PAGE_ID}`, { token: bot })).status).toBe(200);
+    await request("PATCH", `/api/v1/admin/service-tokens/${created.body.id}`, {
+      userId: admin.id,
+      body: { sourceIds: [handbookSource.id] },
+    });
+    expect(await origins()).toEqual([handbook.url]);
   });
 });

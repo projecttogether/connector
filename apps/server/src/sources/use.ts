@@ -29,6 +29,8 @@ const CONNECTOR: ServicePrincipal = {
   kind: "service",
   credentialId: "00000000-0000-0000-0000-000000000000",
   name: "Connector",
+  // Never checked: `administerSource` does not ask `mayUse`.
+  sourceIds: [],
 };
 
 type Budget = "read" | "propose" | "check";

@@ -33,8 +33,9 @@ Items have IDs of the form `<source slug>:<type>:<id in the app>`, e.g.
   as its site does). Groups come from the sign-in, the Keycloak directory and
   SCIM ([Identity and access](identity-and-access.md)).
 - **Service tokens** (bots such as the Support Agent) read a source only
-  when _Service tokens may read_ is on, and then only content meant for
-  everyone who may use it.
+  when _Bots may read it_ is on and an admin chose the source for the
+  token, and then only content meant for everyone who may use it
+  ([Choose what each bot reads](#choose-what-each-bot-reads)).
 - Each app's own rules apply on top; see each kind below.
 - Admins see sources in the admin pages, but search them only when they
   are in the access groups themselves.
@@ -271,9 +272,10 @@ Connector shows each page to whom the site shows it:
   `allowed_groups`), compared exactly, as the site does: a subgroup does not
   count;
 - service tokens (bots such as the Support Agent), when the source is open
-  to them, read what is meant for everyone the source is open to: the
-  public pages and the pages meant for all of the source's access groups
-  (with the site's staff group as the one access group, every staff page).
+  to bots and chosen for the token, read what is meant for everyone the
+  source is open to: the public pages and the pages meant for all of the
+  source's access groups (with the site's staff group as the one access
+  group, every staff page).
   In a source open to the staff group, pages for other groups, such as the
   IT or HR operators' pages, stay with their members; with several access
   groups, bots read only pages meant for all of them.
@@ -315,13 +317,14 @@ The page record has `id`, `title`, `description`, `search_terms`,
 ## Support Agent (a bot that reads)
 
 The [Support Agent](https://github.com/projecttogether/support-agent)
-answers questions in Slack from knowledge sources. One Connector service
-token gives it every source opened to service tokens. The guide
+answers questions in Slack from knowledge sources. A Connector service
+token gives it the sources chosen for that token. The guide
 **Connect the Support Agent** does the Connector side
 and lists the Support Agent's fields:
 
-1. Choose the sources the bot may read (_Bots may read it_).
-2. Create a service token; it is shown once.
+1. Open the sources a bot may read to bots (_Bots may read it_).
+2. Choose the sources this bot reads and create its service token; it is
+   shown once.
 3. In the Support Agent, **Knowledge sources → Add knowledge source**:
    - Search URL: `<APP_URL>/api/v1/knowledge/search`
    - Authentication: Bearer token, the service token
@@ -331,8 +334,32 @@ and lists the Support Agent's fields:
      text `text`, section `section` (Section is empty by default there)
 4. The guide turns green at the bot's first search.
 
-Anything the bot gets can reach everyone in its channels, so open only
-sources meant for all of them.
+Anything the bot gets can reach everyone in its channels, so give its
+token only sources meant for all of them.
+
+### Choose what each bot reads
+
+Each service token reads only the sources an admin chose for it, so each
+agent of the Support Agent gets its own token with its own sources: the IT
+support agent's token reads the IT Knowledge Base, an HR agent's token the
+Handbook. A token reads a whole source, so new pages in it are included
+without any change here. A bot reads a source only while both are true:
+
+- the source is open to bots (_Bots may read it_ on the source): the admin
+  says its content may go to bots at all;
+- the source is chosen for the token: the admin says this bot reads it.
+
+Choose the sources when creating a token under **Administration → Service
+tokens**, and change them later with **Edit sources**: the token stays the
+same, and the bot reads the new sources from its next search. Only sources
+open to bots can be added. A source closed to bots later stays chosen for
+its tokens, but no token reads it until it is open again; a removed source
+leaves its tokens. On the server, `cli tokens create service --sources …`
+and `cli tokens update <id> --sources …` do the same
+([Tokens](deployment.md#tokens)). The audit log records every change.
+
+Tokens made before tokens had sources kept every source that was open to
+bots then.
 
 ## IAM (people and groups)
 

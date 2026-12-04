@@ -64,8 +64,8 @@ scripts/           build helpers, the public repository check
   before an adapter runs, and admin pages and the worker use
   `administerSource` (Connector's own credentials, never a person's);
   adapters apply the app's own rules (Library team notes, Handbook drafts). Agents act as their person and never administer;
-  service tokens read only sources opened to them and only items meant for
-  everyone.
+  service tokens read only the sources chosen for them that are open to
+  bots, and only items meant for everyone.
 - **Every kind of information keeps its home.** Live sources are asked at
   every request; the index holds only what webhook sources sent, replaced
   on every delivery and deleted on removal. Never copy live sources into
