@@ -22,6 +22,8 @@ export const messages = defineMessages({
     manageSources: "Manage sources",
     lastDelivery: "Last delivery {when}",
     noDelivery: "No delivery yet",
+    lastRead: "Read in full {when}",
+    notRead: "Not read in full yet",
     requests24h: "Last 24 hours: {total} requests, {failed} failed",
     requests24hNone: "No requests of agents or bots in the last 24 hours",
     setUp: "Setup",

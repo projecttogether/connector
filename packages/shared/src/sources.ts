@@ -8,12 +8,16 @@ import { z } from "zod";
  * - live: Connector asks the app at every request (nothing is copied).
  * - webhook: the app sends its content; Connector keeps a search index of it
  *   and drops what the app removes.
+ * - sync: Connector reads the app's content every few minutes into its search
+ *   index and drops what the app no longer has (Notion, whose API cannot
+ *   search the text of pages).
  */
 export const SOURCE_KINDS = ["handbook", "logbook", "library", "crm", "notion", "itkb"] as const;
 export const sourceKindSchema = z.enum(SOURCE_KINDS);
 export type SourceKind = z.infer<typeof sourceKindSchema>;
 
-export type Delivery = "live" | "webhook";
+export const DELIVERIES = ["live", "webhook", "sync"] as const;
+export type Delivery = (typeof DELIVERIES)[number];
 
 export type SourceKindInfo = {
   label: string;
@@ -66,7 +70,7 @@ export const SOURCE_KIND_INFO: Record<SourceKind, SourceKindInfo> = {
     label: "Notion",
     holds:
       "Notion databases and their pages, the ones an admin chose or every one shared with Connector: wikis, projects, meeting notes, lists",
-    delivery: "live",
+    delivery: "sync",
     block: "Knowledge base",
     types: ["page", "database"],
   },

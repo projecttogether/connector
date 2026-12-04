@@ -38,7 +38,7 @@ function SourceCard({ source }: { source: SourceSummary }) {
       </CardHeader>
       <CardContent className="flex flex-wrap items-center gap-2 text-xs">
         <SourceStateBadge state={source.state} />
-        <span className="text-muted-foreground">{source.delivery === "live" ? t("live") : t("webhook")}</span>
+        <span className="text-muted-foreground">{t(source.delivery)}</span>
       </CardContent>
       {source.linkable ? (
         <CardFooter className="flex-col items-start gap-1">

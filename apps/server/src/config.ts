@@ -116,19 +116,24 @@ const schema = z
      */
     AGENT_SIGN_IN_DAYS: withDefault(z.coerce.number().int().min(0).max(365), 30),
     /**
-     * PostgreSQL text search configurations for the index of webhook
-     * sources (Logbook, Library), comma-separated, e.g. `english,german`.
+     * PostgreSQL text search configurations for the index (Logbook, Library,
+     * IT Knowledge Base, Notion), comma-separated, e.g. `english,german`.
      * Word forms ("laptops" finds "laptop") follow them; exact words always match.
      */
     SEARCH_LANGUAGES: withDefault(z.string(), "english"),
-    /** How long a search waits for a live source (Handbook, CRM, Notion), in seconds. */
+    /** How long a search waits for a live source (Handbook, CRM, Notion's database rows), in seconds. */
     SOURCE_TIMEOUT_SECONDS: withDefault(z.coerce.number().int().min(1).max(60), 8),
     /**
-     * The worker checks live sources (Handbook, CRM, Notion) every this many minutes,
+     * The worker checks live sources (Handbook, CRM) every this many minutes,
      * so the status page notices a refused token or an app that is down.
      * 0: only admins check.
      */
     SOURCE_CHECK_MINUTES: withDefault(z.coerce.number().int().min(0).max(1440), 15),
+    /**
+     * The worker reads the pages of each Notion source into the index every
+     * this many minutes, and at once after a change to the source.
+     */
+    NOTION_SYNC_MINUTES: withDefault(z.coerce.number().int().min(1).max(1440), 5),
     /** Lifetime of access tokens of connected apps (OAuth, MCP), in minutes. */
     OAUTH_ACCESS_TOKEN_MINUTES: withDefault(z.coerce.number().int().min(5).max(1440), 60),
     /** Lifetime of refresh tokens of connected apps, in days; each use renews it. */

@@ -33,16 +33,22 @@ const CONNECTOR: ServicePrincipal = {
   sourceIds: [],
 };
 
-type Budget = "read" | "propose" | "check";
+type Budget = "read" | "propose" | "check" | "sync";
+
+/** How long the worker reads one synced source (Notion) in a run; the rest follows in the next run. */
+export const SYNC_MS = 10 * 60_000;
 
 /**
  * Reads get SOURCE_TIMEOUT_SECONDS; a proposal makes several requests in a
- * row; a check gets a little longer, so the source's own answer comes first.
+ * row; a check gets a little longer, so the source's own answer comes first;
+ * a sync stops itself at SYNC_MS, and the budget leaves it time to finish
+ * its last page.
  */
 function budgetMs(kind: Budget): number {
   const seconds = config().SOURCE_TIMEOUT_SECONDS;
   if (kind === "propose") return seconds * 3000;
   if (kind === "check") return seconds * 1000 + 5000;
+  if (kind === "sync") return SYNC_MS + 2 * 60_000;
   return seconds * 1000;
 }
 
@@ -157,7 +163,7 @@ export function administerSource<T>(
   db: Db,
   row: SourceRow,
   operation: Operation<T>,
-  budget: "read" | "check" = "read",
+  budget: "read" | "check" | "sync" = "read",
 ): Promise<Use<T>> {
   return run(db, row, CONNECTOR, operation, budget);
 }

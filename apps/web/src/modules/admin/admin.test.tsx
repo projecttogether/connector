@@ -826,6 +826,23 @@ describe("admin status", () => {
             lastDeliveryAt: null,
             requests: { total: 4, failed: 2, lastError: null },
           },
+          {
+            id: "0b5a3e5e-3c1f-4d8e-9f3a-353535353535",
+            slug: "notion",
+            name: "Notion",
+            kind: "notion",
+            enabled: true,
+            delivery: "sync",
+            state: "waiting",
+            status: {
+              at: "2026-11-19T10:00:00.000Z",
+              ok: true,
+              message: "Reading Notion: 120 of 400 pages so far",
+            },
+            items: 121,
+            lastDeliveryAt: null,
+            requests: { total: 0, failed: 0, lastError: null },
+          },
         ],
         agents: {
           apps: [{ name: "Claude", people: 3, lastUsedAt: null }],
@@ -850,6 +867,9 @@ describe("admin status", () => {
     const crm = screen.getByTestId("source-crm");
     expect(within(crm).getByText("Failing")).toBeInTheDocument();
     expect(within(crm).getByText("Last 24 hours: 4 requests, 2 failed")).toBeInTheDocument();
+    const notion = screen.getByTestId("source-notion");
+    expect(within(notion).getByText("Waiting for content")).toBeInTheDocument();
+    expect(within(notion).getByText("121 items · Not read in full yet")).toBeInTheDocument();
     expect(
       within(screen.getByTestId("connect-logbook")).getByRole("link", { name: "Connect Logbook" }),
     ).toHaveAttribute("href", "/admin/setup/logbook");

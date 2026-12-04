@@ -11,7 +11,9 @@ places where an organization keeps its knowledge (Handbook, Logbook,
 Library, CRM, Notion, IT Knowledge Base) to the people and agents who work with it, and enforces who
 may see what. Every kind of information keeps its home in its app:
 Connector asks live sources at every request and keeps only an index of
-what webhook sources send, replaced on every change and deleted on removal.
+what webhook sources send, replaced on every change and deleted on removal,
+and of the Notion pages it reads every few minutes (Notion's API cannot
+search the text of pages).
 
 ```text
  Claude · ChatGPT · Le Chat · Support Agent · browser
@@ -21,7 +23,7 @@ what webhook sources send, replaced on every change and deleted on removal.
  │  auth: OIDC sessions, tokens, OAuth server       │
  │  access: sources open to groups / service tokens │
  │  federation: ask every source, merge, cite        │
- │  index: Logbook and Library items (PostgreSQL FTS)│
+ │  index: webhook items, Notion pages (Postgres FTS)│
  │  directory: Keycloak sync, SCIM 2.0 server        │
  └──┬───────────┬────────────┬───────────┬──────────┘
     │ REST       │ webhook    │ webhook    │ REST
@@ -35,8 +37,11 @@ what webhook sources send, replaced on every change and deleted on removal.
   (`config.baseUrl`), encrypted credentials, access groups, whether service
   tokens may read it, the last check or delivery.
 - **Adapter**: the code of one kind (`apps/server/src/sources/`):
-  `check`, `search`, `fetch`, `recent`. Live adapters (Handbook, CRM,
-  Notion) call the app's REST API; webhook adapters (Logbook, Library, IT Knowledge Base) read the index.
+  `check`, `search`, `fetch`, `recent`. Live adapters (Handbook, CRM) call
+  the app's REST API; webhook adapters (Logbook, Library, IT Knowledge
+  Base) read the index. Notion's adapter searches and reads pages from the
+  index, which the worker fills (`sources/notion-sync.ts`), and asks Notion
+  for checks, databases and their rows.
 - **Item**: anything a source returns, with the ID
   `<source slug>:<type>:<id in the app>` (`packages/shared/src/sources.ts`).
 - **Authority**: an item's level in the source order (rules, decision,
@@ -63,6 +68,7 @@ One Docker image, one Node.js entry point (`apps/server/src/main.ts`);
   the built web app.
 - **worker**: syncs the Keycloak directory (`DIRECTORY=keycloak`), checks
   the live sources every `SOURCE_CHECK_MINUTES` for the status page,
+  reads the Notion sources into the index (`NOTION_SYNC_MINUTES`),
   rebuilds the index's search data when `SEARCH_LANGUAGES` changed, and
   removes
   expired OAuth requests and tokens, OAuth clients without a grant,
@@ -73,10 +79,12 @@ One Docker image, one Node.js entry point (`apps/server/src/main.ts`);
 A deploy may restart web and worker at any time (SIGTERM). Web stops taking
 connections and finishes the requests in progress; the longest, an agent's
 proposal, takes up to 25 seconds (`longestRequestMs`), so `compose.yaml`
-gives web 30 seconds to stop. The worker waits for its running job; a job
-cut short starts over at the next start, and none leaves half a result:
-the index rebuild stores its languages only at the end, the Keycloak sync
-is one transaction. Logbook and Library send a delivery again until it is
+gives web 30 seconds to stop. The worker tells its running jobs to end and
+waits for them (a Notion sync ends at its next request); a job cut short
+starts over at the next start, and none leaves half a result: the index
+rebuild stores its languages only at the end, the Keycloak sync is one
+transaction, a Notion sync stores each page on its own and marks the
+source read only when it has read every page. Logbook and Library send a delivery again until it is
 answered with 200, with the item's whole current content.
 
 The operator command (`apps/server/src/cli.ts`, `cli` in the image) is a
@@ -103,8 +111,9 @@ PostgreSQL holds everything (`apps/server/src/db/schema/`).
 - `sources`: as above; `secret_encrypted` and `oauth_client_encrypted`
   (Connector's registration at a source's OAuth server) are AES-256-GCM
   with `ENCRYPTION_KEY` (`core/crypto.ts`).
-- `items`: the index of webhook sources: type, reference (`LB-12`), title,
-  URL, summary, body, status, `in_force`, metadata, related references,
+- `items`: the index of webhook sources and of Notion's pages and tables:
+  type, reference (`LB-12`), title, URL, summary, body, status, `in_force`,
+  metadata, related references,
   `visibility` (`all` or `groups`) with `visibility_groups`
   (`group:<name>`, `kc:<Keycloak group ID>`), dates, `search_vector`.
 - `source_links`, `link_requests`: linked accounts (encrypted tokens) and
@@ -173,15 +182,15 @@ request.
   dated through `fetch`; grouped by authority; notes for decisions newer
   than pages, replaced decisions, and sources that did not answer.
 - **Recent**: each adapter's changes since a date (Handbook `/recent`, the
-  index's `changed_at`, Notion's last edit), newest first. The CRM has none.
-- **Notion** (`sources/notion.ts`): each table (data source) of the named
-  databases, and with `allShared` of the databases Notion's search finds
-  (one request per hundred tables, up to 20 databases), is asked for pages
-  whose title or text properties contain every search word; tables whose
-  name matches come along as `database` items when Notion answered for
-  them. The tables and their fields (and, for filters by person, the
-  workspace's people) are kept in memory for five minutes, keyed by the
-  source's `updated_at`.
+  index's `changed_at`, also of Notion's pages), newest first. The CRM has
+  none.
+- **Notion** (`sources/notion.ts`): search, recent changes and reading a
+  page use the index (`indexAdapter` with a `scope`: only items of the
+  databases the source's settings name, or all with `allShared`, so a
+  change to the settings applies before the next sync). A database item
+  and its rows ask Notion: the tables and their fields (and, for filters by
+  person, the workspace's people) are kept in memory for five minutes,
+  keyed by the source's `updated_at`.
 - **Rows** (`queryRows`, `POST /items/<id>/rows`): adapters with
   databases (`rows`, Notion) turn the filters and sorts into the app's
   query against the table's fields. A query that does not fit the table is
@@ -190,10 +199,16 @@ request.
   Connector reads the table from Notion again (a field may be new, or the
   table no longer shared), and a query Notion refuses (HTTP 400) is
   invalid too. The activity log keeps the filters like a search's words.
-- **Index search** (`index-store.ts`): `websearch_to_tsquery` in each
-  `SEARCH_LANGUAGES` configuration plus `simple`, ranked with `ts_rank`; an
-  exact reference (`LB-12`) ranks first; snippets from `ts_headline` with
-  `\u0002`/`\u0003` marks (stripped for agents and bots).
+- **Index search** (`index-store.ts`): an item matches when it has any
+  word of the search (`plainto_tsquery` of each word in each
+  `SEARCH_LANGUAGES` configuration plus `simple`), leaving out words that a
+  language counts as too common (`numnode` of the word is 0), or the whole
+  `websearch_to_tsquery` (a search with a "quoted phrase" or a word left
+  out, `-wifi`, uses only that).
+  Ranking: an exact reference (`LB-12`) first, then items with every word,
+  then by how many of the words they have, then `ts_rank`. Snippets from
+  `ts_headline` of the summary, or of the text when only the text has the
+  words, with `\u0002`/`\u0003` marks (stripped for agents and bots).
 - **Activity**: every read by an agent, token or bot is recorded
   (`logActivity`); web app reads are not. A failure is kept in Connector's
   own words (the `SourceError`'s diagnostic), never what the app said.
@@ -210,14 +225,53 @@ deletes the pages it no longer lists (`removeItemsExcept`). Deliveries are
 idempotent; the source's status shows the last delivery or the last
 refused one (`recordDelivery`, source health).
 
+## Notion's sync
+
+`sources/notion-sync.ts`: the worker's job runs every minute and syncs the
+enabled Notion sources with a secret that are due (`syncDue`: never read in
+full, changed since the last complete read, or read `NOTION_SYNC_MINUTES`
+ago; a failed sync waits as long), the one whose last sync began longest
+ago first, each read from the database just before its sync, one after
+another, so they share Notion's limit (about three requests a second per
+integration). A sync (`syncNotion`, through `administerSource` with the
+`sync` budget):
+
+1. reads the named databases' tables, and with `allShared` those Notion's
+   search finds; without any table it removes only what Notion says is
+   gone, and stops;
+2. lists every page of each table, the newest first by creation, so an
+   edit during the listing does not move a page past the cursor (100 a
+   request); with more than 10,000 pages it keeps the 10,000 edited last
+   of all tables (listing at most 30,000), and the others go;
+3. removes items Notion no longer has: pages not listed in a database
+   listed in full, and the pages and tables of databases Notion says are
+   gone, that the settings no longer name or that are no longer shared. A
+   database that failed keeps its pages; a shared table that Notion's
+   search left out goes only when Notion says it is gone;
+4. reads the Markdown of each page that is new, edited, moved, without its
+   content, or listed within two minutes of its edit (Notion's edit times
+   are to the minute), the last edited first, and stores it
+   (`upsertItem`, without NUL characters). A page whose Markdown fails is
+   stored with its properties (`unread`) and read again last at the next
+   sync; it fails the source only the first time.
+
+Requests go one after another, half a second apart, each with its own 30
+seconds; one that Notion limited (HTTP 429) or that failed on the way is
+tried again after 2 and 10 seconds. After 10 minutes a sync stops reading
+pages and the next run goes on. The source's status says what it read, or
+how far it got (`recordSync`); `last_delivery_at` holds the start of the
+last complete sync, so a change to the settings during a sync counts as
+after it.
+
 ## Source health
 
 `sources/health.ts` records and judges how every source is doing. It
 records the checks of live sources (`checkSource` for the admin's button,
 `checkLiveSources` for the worker; both ask the app through
-`administerSource`) and the deliveries and refused deliveries of webhook
-sources (`recordDelivery`), each stamped with the database's time so the
-setup guide compares one clock. Judging reads only the database, never the
+`administerSource`), the deliveries and refused deliveries of webhook
+sources (`recordDelivery`) and the syncs of Notion sources (`recordSync`),
+each stamped with the database's time so the setup guide compares one
+clock. Judging reads only the database, never the
 apps, including agents' and bots' reads of a source from the activity log:
 the last 24 hours, since the source with that slug was created, proposals
 left out.

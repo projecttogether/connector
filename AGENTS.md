@@ -68,8 +68,10 @@ scripts/           build helpers, the public repository check
   bots, and only items meant for everyone.
 - **Every kind of information keeps its home.** Live sources are asked at
   every request; the index holds only what webhook sources sent, replaced
-  on every delivery and deleted on removal. Never copy live sources into
-  the database.
+  on every delivery and deleted on removal, and Notion's pages, which the
+  worker reads every few minutes and removes when Notion no longer has them
+  (Notion's API cannot search page text). Never copy live sources into the
+  database.
 - **Adapters** implement `Adapter` (`sources/types.ts`), throw
   `SourceError` with short plain messages and a kind (callers branch on the
   kind, never on a status or a message; what the app said stays out of the

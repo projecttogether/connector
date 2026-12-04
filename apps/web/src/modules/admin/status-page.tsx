@@ -140,6 +140,14 @@ function SourceTile({ source }: { source: SourceHealth }) {
               : t("noDelivery")}
           </p>
         ) : null}
+        {source.delivery === "sync" ? (
+          <p>
+            {t("items", { count: source.items ?? 0 })} ·{" "}
+            {source.lastDeliveryAt
+              ? t("lastRead", { when: format.relative(source.lastDeliveryAt) })
+              : t("notRead")}
+          </p>
+        ) : null}
         <p>
           {source.requests.total > 0
             ? t("requests24h", { total: source.requests.total, failed: source.requests.failed })

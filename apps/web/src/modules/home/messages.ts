@@ -13,6 +13,7 @@ export const messages = defineMessages({
     noSourcesHint: "An admin connects the organization's apps under Administration → Sources.",
     live: "Asked live",
     webhook: "Sent by the app",
+    sync: "Read every few minutes",
     link: "Link your account",
     linked: "Account linked",
     linkHint: "Agents then see your drafts there and can propose changes as you.",

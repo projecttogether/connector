@@ -1,4 +1,4 @@
-import { setTimeout as sleep } from "node:timers/promises";
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { MAX_ITEM_TEXT, MAX_SNIPPET } from "@connector/shared/limits";
 import {
@@ -15,45 +15,32 @@ import {
   type RowQuery,
 } from "@connector/shared/api/search";
 import { formatItemId, type Authority, type NotionAuthority } from "@connector/shared/sources";
-import { config } from "../config";
 import { sourceRequest } from "./http";
-import {
-  SourceError,
-  type Adapter,
-  type AdapterContext,
-  type FetchedItem,
-  type Hit,
-  type RowHit,
-} from "./types";
+import { indexAdapter, metadataIn } from "./index-store";
+import { SourceError, type Adapter, type AdapterContext, type FetchedItem, type RowHit } from "./types";
 
 /*
- * Notion (live): its API with the secret of an internal integration. The
+ * Notion (synced): its API with the secret of an internal integration. The
  * integration reads the pages shared with it; Connector shows only the
  * pages of the source's databases: those it names (`config.databases`),
  * each at the level an admin chose in the source order, and with
  * `allShared` every database shared with the integration (Notion's search,
  * the ones edited last) at `sharedAuthority`. A database holds one or more
  * data sources (its tables), and each table is an item of its own
- * (`database`). Search asks each table for pages whose title or text
- * properties contain every search word (Notion's API cannot search page
- * bodies) and names the tables whose name matches; fetch reads a page as
- * Markdown, or a table with its fields and the pages edited last; rows
- * lists a table's pages, filtered and sorted by its fields.
+ * (`database`).
+ *
+ * Notion's API cannot search the text of pages, so the worker reads every
+ * page of the databases into the index every few minutes
+ * (`notion-sync.ts`): search, recent changes and reading a page use the
+ * index, limited to the databases the settings cover now. Checks, a
+ * table's item (its fields and the pages edited last) and rows (a table's
+ * pages, filtered and sorted by its fields) ask Notion.
  */
 
 const APP = "Notion";
 
 /** The API version Connector speaks (Notion-Version header). */
 const NOTION_VERSION = "2026-03-11";
-
-/** Search words sent to Notion; each must match. */
-const MAX_TERMS = 5;
-
-/** Text properties searched per table, besides the title (Notion allows 100 conditions per group). */
-const MAX_TEXT_PROPERTIES = 20;
-
-/** Tables a search names when their name matches, besides the pages it finds. */
-const MAX_TABLE_HITS = 3;
 
 /**
  * Pages of Notion's answers read when finding the shared databases (100
@@ -62,28 +49,11 @@ const MAX_TABLE_HITS = 3;
 const MAX_LIST_PAGES = 5;
 
 /**
- * Notion allows about three table queries a second per integration, with
- * short bursts: a search starts three at once and the rest this far apart,
- * or closer, so that all start within half the source's time.
- */
-const QUERY_BURST = 3;
-const QUERY_SPACING_MS = 350;
-
-/**
  * How long a source's tables (their IDs, names and fields; never pages)
  * and the workspace's people (IDs and names, for filters) are kept in
  * memory. A change to the source starts over.
  */
 const MEMORY_TTL_MS = 5 * 60_000;
-
-/** Words too common to narrow a search (English and German). */
-const STOP_WORDS = new Set(
-  (
-    "a an and are as at be by can did do does for from has have how in into is it its of on or our " +
-    "that the their this to was we were what when where which who why with you your " +
-    "auf aus bei das dem den der des die ein eine einen für ist mit und von was wer wie zu zum zur"
-  ).split(" "),
-);
 
 export type NotionConfig = z.infer<typeof notionConfigSchema>;
 
@@ -130,7 +100,7 @@ const pageSchema = z.object({
     .optional(),
   properties: z.record(z.string(), propertyValueSchema).default({}),
 });
-type Page = z.infer<typeof pageSchema>;
+export type Page = z.infer<typeof pageSchema>;
 
 /** A list of Notion's: its results and, when there are more, where the next part starts. */
 const listSchema = z.object({
@@ -142,12 +112,12 @@ type List = z.infer<typeof listSchema>;
 
 const userSchema = z.object({ id: z.string(), name: z.string().nullable().optional() });
 
-const markdownSchema = z.object({ markdown: z.string(), truncated: z.boolean().optional() });
+export const markdownSchema = z.object({ markdown: z.string(), truncated: z.boolean().optional() });
 
 /** A field of a table: its property ID (null for the times every page has), name, type and options. */
 type TableField = Field & { id: string | null };
 
-/** One table (data source) of a database: its pages' level, its fields and the ones that hold text. */
+/** One table (data source) of a database: its pages' level and its fields. */
 export type Table = {
   id: string;
   databaseId: string;
@@ -158,9 +128,6 @@ export type Table = {
   url: string | null;
   /** When the table last changed, as Notion says. */
   edited: string | null;
-  /** Property IDs of the title and of the text properties. */
-  title: string | null;
-  texts: string[];
   fields: TableField[];
 };
 
@@ -176,7 +143,7 @@ function integrationSecret(context: AdapterContext): string {
 }
 
 /** A request to Notion's API: GET, or POST with a body. */
-function notion<T extends z.ZodType>(
+export function notion<T extends z.ZodType>(
   context: AdapterContext,
   path: string,
   schema: T,
@@ -223,17 +190,12 @@ function tableOf(source: DataSource, base: Pick<Table, "databaseId" | "name" | "
     id: source.id,
     url: base.url ?? webUrl(source.url),
     edited: source.last_edited_time ?? null,
-    title: fields.find((field) => field.type === "title")?.id ?? null,
-    texts: fields
-      .filter((field) => field.type === "rich_text")
-      .flatMap((field) => (field.id ? [field.id] : []))
-      .slice(0, MAX_TEXT_PROPERTIES),
     fields,
   };
 }
 
 /** A database's tables, read from Notion. */
-async function readTables(context: AdapterContext, database: NotionDatabase): Promise<Table[]> {
+export async function readTables(context: AdapterContext, database: NotionDatabase): Promise<Table[]> {
   let found: z.infer<typeof databaseSchema>;
   try {
     found = await notion(context, `databases/${database.id}`, databaseSchema);
@@ -247,9 +209,16 @@ async function readTables(context: AdapterContext, database: NotionDatabase): Pr
     throw error;
   }
   const name = plain(found.title).trim() || "Untitled";
-  return Promise.all(
-    found.data_sources.map(async (entry): Promise<Table> => {
-      const source = await notion(context, `data_sources/${encodeURIComponent(entry.id)}`, dataSourceSchema);
+  const tables = await Promise.all(
+    found.data_sources.map(async (entry): Promise<Table | null> => {
+      let source: z.infer<typeof dataSourceSchema>;
+      try {
+        source = await notion(context, `data_sources/${encodeURIComponent(entry.id)}`, dataSourceSchema);
+      } catch (error) {
+        // A table Notion no longer has: the database keeps its others.
+        if (error instanceof SourceError && error.kind === "not_found") return null;
+        throw error;
+      }
       const tableName = entry.name?.trim() || plain(source.title).trim();
       return tableOf(source, {
         databaseId: database.id,
@@ -259,6 +228,7 @@ async function readTables(context: AdapterContext, database: NotionDatabase): Pr
       });
     }),
   );
+  return tables.filter((table) => table !== null);
 }
 
 /** The databases shared with the integration: their tables, and whether more were left out. */
@@ -271,7 +241,7 @@ type Shared = { tables: Table[]; more: boolean };
  * table in full, so one request reads a hundred. Tables in the trash and
  * tables outside a database (synced from other apps) do not count.
  */
-async function readSharedTables(context: AdapterContext, authority: NotionAuthority): Promise<Shared> {
+export async function readSharedTables(context: AdapterContext, authority: NotionAuthority): Promise<Shared> {
   const databases = new Set<string>();
   const tables: Table[] = [];
   let more = false;
@@ -425,40 +395,10 @@ async function liveTable(context: AdapterContext, table: Table): Promise<Table |
   }
 }
 
-/** The search words: quoted phrases stay whole; common words go unless nothing else is left. */
-export function termsOf(query: string): string[] {
-  const terms: string[] = [];
-  const add = (term: string) => {
-    if (!terms.some((other) => other.toLowerCase() === term.toLowerCase())) terms.push(term.slice(0, 100));
-  };
-  for (const match of query.matchAll(/"([^"]+)"|(\S+)/g)) {
-    const phrase = match[1]?.trim();
-    if (phrase) {
-      add(phrase);
-      continue;
-    }
-    const word = (match[2] ?? "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
-    if (word.length >= 2 && !STOP_WORDS.has(word.toLowerCase())) add(word);
-  }
-  if (terms.length === 0) return [query.replaceAll('"', "").trim().slice(0, 100)];
-  return terms.slice(0, MAX_TERMS);
-}
-
-/** Pages whose title or a text property contains each term. */
-export function textFilter(table: Pick<Table, "title" | "texts">, terms: string[]): Record<string, unknown> {
-  const anyProperty = (term: string) => ({
-    or: [
-      ...(table.title ? [{ property: table.title, title: { contains: term } }] : []),
-      ...table.texts.map((id) => ({ property: id, rich_text: { contains: term } })),
-    ],
-  });
-  return terms.length === 1 ? anyProperty(terms[0]!) : { and: terms.map(anyProperty) };
-}
-
 const LAST_EDITED_FIRST = [{ timestamp: "last_edited_time", direction: "descending" }];
 
 /** A table's pages in Notion's answer to a query: not in the trash, and still in the table's database. */
-function pagesOf(list: List, table: Table): Page[] {
+export function pagesOf(list: List, table: Table): Page[] {
   return list.results.flatMap((result) => {
     const page = pageSchema.safeParse(result);
     // A table may have moved to another database since it was read: each page's own parent counts.
@@ -469,48 +409,12 @@ function pagesOf(list: List, table: Table): Page[] {
 }
 
 /** One query of a table's pages. */
-function queryTable(context: AdapterContext, table: Table, body: Record<string, unknown>): Promise<List> {
-  return notion(context, `data_sources/${encodeURIComponent(table.id)}/query`, listSchema, body);
-}
-
-/** The pages each table returns for its body; tables that fail are left out, unless all do. */
-async function queryTables(
+export function queryTable(
   context: AdapterContext,
-  tables: Table[],
-  bodyOf: (table: Table) => Record<string, unknown> | null,
-  /** When the search began: reading the tables may have used some of its time. */
-  started: number,
-): Promise<{ found: { page: Page; table: Table }[]; answered: Set<string> }> {
-  const asked = tables.flatMap((table) => {
-    const body = bodyOf(table);
-    return body ? [{ table, body }] : [];
-  });
-  const left = started + config().SOURCE_TIMEOUT_SECONDS * 500 - Date.now();
-  const spacing = Math.min(QUERY_SPACING_MS, Math.max(0, left) / Math.max(1, asked.length - QUERY_BURST));
-  const settled = await Promise.allSettled(
-    asked.map(async ({ table, body }, index) => {
-      if (index >= QUERY_BURST) {
-        // Cut short when time is up; the request below then fails as too slow.
-        await sleep((index - QUERY_BURST + 1) * spacing, undefined, {
-          signal: context.signal,
-        }).catch(() => undefined);
-      }
-      return pagesOf(await queryTable(context, table, body), table).map((page) => ({ page, table }));
-    }),
-  );
-  const found: { page: Page; table: Table }[] = [];
-  /** IDs of the tables Notion answered for. */
-  const answered = new Set<string>();
-  let failure: SourceError | null = null;
-  for (const [index, result] of settled.entries()) {
-    if (result.status === "fulfilled") {
-      found.push(...result.value);
-      answered.add(asked[index]!.table.id);
-    } else if (result.reason instanceof SourceError) failure ??= result.reason;
-    else throw result.reason;
-  }
-  if (failure && settled.every((result) => result.status === "rejected")) throw failure;
-  return { found, answered };
+  table: Table,
+  body: Record<string, unknown>,
+): Promise<List> {
+  return notion(context, `data_sources/${encodeURIComponent(table.id)}/query`, listSchema, body);
 }
 
 /** In Notion's trash, or archived. */
@@ -627,7 +531,7 @@ export function valueText(property: PropertyValue): string | null {
   return text?.trim() ? text.trim() : null;
 }
 
-function pageTitle(page: Page): string {
+export function pageTitle(page: Page): string {
   for (const property of Object.values(page.properties)) {
     if (property.type === "title") return valueText(property) ?? "Untitled";
   }
@@ -635,13 +539,13 @@ function pageTitle(page: Page): string {
 }
 
 /** The page in Notion: its own link, else one on the workspace's address. */
-function pageUrl(page: Page, config: NotionConfig): string {
+export function pageUrl(page: Page, config: NotionConfig): string {
   if (page.url && /^https?:\/\//i.test(page.url)) return page.url;
   return `${config.baseUrl}/${page.id.replaceAll("-", "")}`;
 }
 
 /** The first status property, as Notion shows it (e.g. "In progress"). */
-function pageStatus(page: Page): string | null {
+export function pageStatus(page: Page): string | null {
   for (const property of Object.values(page.properties)) {
     if (property.type === "status") return valueText(property);
   }
@@ -651,111 +555,17 @@ function pageStatus(page: Page): string | null {
 const cut = (text: string, length = MAX_SNIPPET) =>
   text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
-/** The text property that matched (around the match), else the page's other properties. */
-export function snippetOf(page: Page, terms: string[]): string {
-  const lowered = terms.map((term) => term.toLowerCase());
-  const texts = Object.values(page.properties)
-    .filter((property) => property.type === "rich_text")
-    .map(valueText)
-    .filter((text): text is string => Boolean(text))
-    .map((text) => text.replace(/\s+/g, " "));
-  for (const text of texts) {
-    const index = Math.min(
-      ...lowered.map((term) => text.toLowerCase().indexOf(term)).filter((position) => position >= 0),
-    );
-    if (!Number.isFinite(index)) continue;
-    const start = index > MAX_SNIPPET / 2 ? index - 60 : 0;
-    return start > 0 ? `…${cut(text.slice(start), MAX_SNIPPET - 1)}` : cut(text);
-  }
-  if (texts[0]) return cut(texts[0]);
-  const facts = Object.entries(page.properties)
-    .filter(([, property]) => property.type !== "title")
-    .map(([name, property]) => {
-      const text = valueText(property);
-      return text ? `${name}: ${text.replace(/\s+/g, " ")}` : null;
-    })
-    .filter(Boolean)
-    .join(" · ");
-  return cut(facts);
-}
-
-function hitOf(page: Page, table: Table, config: NotionConfig, terms: string[]): Hit {
-  return {
-    type: "page",
-    externalId: page.id,
-    title: pageTitle(page),
-    url: pageUrl(page, config),
-    snippet: snippetOf(page, terms),
-    authority: table.authority,
-    date: page.last_edited_time ?? null,
-    status: pageStatus(page),
-  };
-}
-
-/** How well a title matches: one for each word in it, one more when all are. */
-function titleScore(title: string, terms: string[]): number {
-  const lowered = title.toLowerCase();
-  const matched = terms.filter((term) => lowered.includes(term.toLowerCase())).length;
-  return matched + (matched === terms.length ? 1 : 0);
-}
-
-const newestFirst = (a: { page: Page }, b: { page: Page }) =>
-  (b.page.last_edited_time ?? "").localeCompare(a.page.last_edited_time ?? "");
-
 /** The table in Notion: its own link, else its database's on the workspace's address. */
-function tableUrl(table: Table, config: NotionConfig): string {
+export function tableUrl(table: Table, config: NotionConfig): string {
   return table.url ?? `${config.baseUrl}/${table.databaseId.replaceAll("-", "")}`;
 }
 
 /** Fields in Notion's order, the title first. */
-function fieldsOf(table: Pick<Table, "fields">): TableField[] {
+export function fieldsOf(table: Pick<Table, "fields">): TableField[] {
   return [
     ...table.fields.filter((field) => field.type === "title"),
     ...table.fields.filter((field) => field.type !== "title"),
   ];
-}
-
-/** A table as a search result: its name and its fields. */
-function tableHit(table: Table, config: NotionConfig): Hit {
-  return {
-    type: "database",
-    externalId: table.id,
-    title: table.name,
-    url: tableUrl(table, config),
-    snippet: cut(
-      `Database with the fields ${fieldsOf(table)
-        .map((field) => field.name)
-        .join(", ")}`,
-    ),
-    authority: table.authority,
-    date: table.edited,
-    status: null,
-  };
-}
-
-/**
- * The source's database a page lives in, with its level and its tables
- * (when Notion described them); null for pages elsewhere.
- */
-async function pageDatabase(
-  context: AdapterContext,
-  config: NotionConfig,
-  page: Page,
-): Promise<{ authority: Authority; tables: Table[] } | null> {
-  const id = parentDatabase(page);
-  if (!id) return null;
-  const named = config.databases.find((database) => database.id === id);
-  if (named) {
-    // The table's name is context, not a condition: a failure leaves it out.
-    const tables = await databaseTables(context, named).catch(() => [] as Table[]);
-    return { authority: named.authority, tables };
-  }
-  if (!config.allShared) return null;
-  // Whether the database is shared is a condition: a failure fails the read.
-  const tables = (await sharedTables(context, config.sharedAuthority)).tables.filter(
-    (table) => table.databaseId === id,
-  );
-  return tables.length > 0 ? { authority: config.sharedAuthority, tables } : null;
 }
 
 /** Notion's tags inside a line (styles, a mention of a person); other tags end a line. */
@@ -1251,56 +1061,71 @@ async function databaseItem(context: AdapterContext, externalId: string): Promis
   };
 }
 
+/**
+ * The level of an indexed item (a page or table) by its database, as the
+ * settings say now: a named database's own, else the shared databases'.
+ */
+export function indexedAuthority(databaseId: unknown, config: Record<string, unknown>): Authority {
+  const settings = notionConfigSchema.safeParse(config);
+  if (!settings.success) return "knowledge";
+  const named = settings.data.databases.find((database) => database.id === databaseId);
+  return named?.authority ?? settings.data.sharedAuthority;
+}
+
+/**
+ * The indexed items the settings cover now: with `allShared` every
+ * database the sync found (it drops those no longer shared), else only the
+ * named databases, so that a database taken out of the list goes at once.
+ */
+function indexScope(context: AdapterContext) {
+  const settings = notionConfig(context);
+  if (settings.allShared) return sql`true`;
+  return metadataIn(
+    "databaseId",
+    settings.databases.map((database) => database.id),
+  );
+}
+
+/** The fields the sync kept of a table. */
+function keptFields(metadata: Record<string, unknown>): string[] {
+  const fields = Array.isArray(metadata.fields) ? metadata.fields : [];
+  return fields.map(nameOf).filter((name): name is string => Boolean(name));
+}
+
+/** Pages and tables of the source's databases, as the last sync read them. */
+const indexed = indexAdapter("notion", (row, config) => indexedAuthority(row.metadata.databaseId, config), {
+  scope: indexScope,
+  recentTypes: ["page"],
+  snippet: (row) =>
+    row.type === "database" ? cut(`Database with the fields ${keptFields(row.metadata).join(", ")}`) : null,
+});
+
+/** A page as the sync read it, with its table as the related item. */
 async function pageItem(context: AdapterContext, externalId: string): Promise<FetchedItem | null> {
   const id = notionIdOf(externalId);
   if (!id) return null;
-  const config = notionConfig(context);
-  let page: Page;
-  try {
-    page = await notion(context, `pages/${id}`, pageSchema);
-  } catch (error) {
-    if (error instanceof SourceError && error.kind === "not_found") return null;
-    throw error;
-  }
-  if (gone(page)) return null;
-  const database = await pageDatabase(context, config, page);
-  if (!database) return null;
-  // v2: plain Markdown (tables as GFM); v1 is deprecated.
-  const content = await notion(context, `pages/${id}/markdown?markdown_version=v2`, markdownSchema).catch(
-    (error: unknown) => {
-      // A page without content Notion can render keeps its properties.
-      if (error instanceof SourceError && error.kind === "not_found") return null;
-      throw error;
-    },
-  );
-  const { tables } = database;
-  const table =
-    tables.find((candidate) => notionIdOf(candidate.id) === notionIdOf(page.parent?.data_source_id ?? "")) ??
-    (tables.length === 1 ? tables[0] : undefined);
+  const item = await indexed.fetch(context, "page", id);
+  if (!item) return null;
+  const { database, tableId } = item.metadata;
+  const name = typeof database === "string" ? database : null;
   return {
-    type: "page",
-    externalId: page.id,
-    title: pageTitle(page),
-    url: pageUrl(page, config),
-    authority: database.authority,
-    date: page.last_edited_time ?? null,
-    status: pageStatus(page),
-    text: pageText(page, content).slice(0, MAX_ITEM_TEXT),
-    metadata: { database: table?.name ?? null },
-    related: table
-      ? [
-          {
-            id: formatItemId({ source: context.source.slug, type: "database", externalId: table.id }),
-            title: table.name,
-            relation: "database",
-          },
-        ]
-      : [],
+    ...item,
+    metadata: { database: name },
+    related:
+      typeof tableId === "string" && name
+        ? [
+            {
+              id: formatItemId({ source: context.source.slug, type: "database", externalId: tableId }),
+              title: name,
+              relation: "database",
+            },
+          ]
+        : [],
   };
 }
 
 /** Names in a check's message: the first few, and how many more. */
-const fewNames = (names: string[], most = 8) =>
+export const fewNames = (names: string[], most = 8) =>
   names.length > most
     ? `${names.slice(0, most).join(", ")} and ${names.length - most} more`
     : names.join(", ");
@@ -1325,40 +1150,7 @@ export const notionAdapter: Adapter = {
       : `Reached Notion; searching ${names}`;
   },
 
-  async search(context, query, limit) {
-    const started = Date.now();
-    const config = notionConfig(context);
-    const tables = await usableTables(context);
-    const terms = termsOf(query);
-    const pageSize = Math.min(100, Math.max(20, limit * 2));
-    const { found, answered } = await queryTables(
-      context,
-      tables,
-      (table) =>
-        table.title || table.texts.length > 0
-          ? { filter: textFilter(table, terms), sorts: LAST_EDITED_FIRST, page_size: pageSize }
-          : null,
-      started,
-    );
-    // Tables whose name matches come along, when Notion answered for them now: agents list their
-    // rows. At the same score, a table first.
-    const ranked = [
-      ...tables
-        .filter((table) => answered.has(table.id))
-        .map((table) => ({ hit: tableHit(table, config), score: titleScore(table.name, terms) + 0.5 }))
-        .filter((entry) => entry.score >= 1.5)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, MAX_TABLE_HITS),
-      ...found.map(({ page, table }) => ({
-        hit: hitOf(page, table, config, terms),
-        score: titleScore(pageTitle(page), terms),
-      })),
-    ];
-    return ranked
-      .sort((a, b) => b.score - a.score || (b.hit.date ?? "").localeCompare(a.hit.date ?? ""))
-      .slice(0, limit)
-      .map((entry) => entry.hit);
-  },
+  search: (context, query, limit) => indexed.search(context, query, limit),
 
   async fetch(context, type, externalId) {
     if (type === "database") return databaseItem(context, externalId);
@@ -1366,25 +1158,7 @@ export const notionAdapter: Adapter = {
     return null;
   },
 
-  async recent(context, since, limit) {
-    const started = Date.now();
-    const config = notionConfig(context);
-    const tables = await usableTables(context);
-    const { found } = await queryTables(
-      context,
-      tables,
-      () => ({
-        filter: { timestamp: "last_edited_time", last_edited_time: { on_or_after: since.toISOString() } },
-        sorts: LAST_EDITED_FIRST,
-        page_size: Math.min(100, limit),
-      }),
-      started,
-    );
-    return found
-      .sort(newestFirst)
-      .slice(0, limit)
-      .map(({ page, table }) => hitOf(page, table, config, []));
-  },
+  recent: (context, since, limit) => indexed.recent(context, since, limit),
 
   async rows(context, type, externalId, query) {
     if (type !== "database") return null;

@@ -93,7 +93,7 @@ export async function sourceView(db: Db, row: SourceRow): Promise<Source> {
     if (typeof value === "string" && value !== "") secrets[key] = secretHint(value);
   }
   let stats: Source["stats"] = null;
-  if (isWebhookKind(row.kind)) {
+  if (SOURCE_KIND_INFO[kindOf(row)].delivery !== "live") {
     const [counted] = await db.select({ value: count() }).from(items).where(eq(items.sourceId, row.id));
     stats = { items: counted?.value ?? 0, lastDeliveryAt: row.lastDeliveryAt?.toISOString() ?? null };
   }

@@ -474,11 +474,13 @@ describe("federated search", () => {
     const token = await createToken(rita.id, "Claude");
     const response = await request("POST", "/api/v1/context", { token, body: { topic: "remote work" } });
     expect(response.status).toBe(200);
+    // The study about remote volunteers has one of the words: it comes along, last.
     expect(response.body.sections.map((section: { authority: string }) => section.authority)).toEqual([
       "rules",
       "decision",
       "knowledge",
       "history",
+      "library",
     ]);
     expect(response.body.notes).toContain(
       "The decision “LB-12: Remote work three days a week” (2026-11-10) is newer than the page “Remote work › Equipment” (last changed 2026-10-01). Where they disagree, the decision wins: say so, and suggest updating the page.",

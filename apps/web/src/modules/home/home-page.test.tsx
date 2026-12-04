@@ -66,13 +66,7 @@ describe("home page", () => {
     renderInRouter(<HomePage />);
 
     expect(await screen.findByText("Source a")).toBeInTheDocument();
-    for (const label of [
-      "Working",
-      "Failing",
-      "Waiting for first delivery",
-      "Needs setup",
-      "Not checked yet",
-    ]) {
+    for (const label of ["Working", "Failing", "Waiting for content", "Needs setup", "Not checked yet"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
   });

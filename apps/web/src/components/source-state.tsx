@@ -7,7 +7,7 @@ const messages = defineMessages({
   en: {
     state_ok: "Working",
     state_failing: "Failing",
-    state_waiting: "Waiting for first delivery",
+    state_waiting: "Waiting for content",
     state_setup: "Needs setup",
     state_unchecked: "Not checked yet",
     state_off: "Off",

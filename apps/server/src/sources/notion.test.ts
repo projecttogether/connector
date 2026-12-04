@@ -1,44 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { rowQuerySchema } from "@connector/shared/api/search";
-import {
-  InvalidQuery,
-  databaseText,
-  plainMarkdown,
-  queryBody,
-  snippetOf,
-  termsOf,
-  textFilter,
-  valueText,
-  type NotionConfig,
-} from "./notion";
+import { InvalidQuery, databaseText, plainMarkdown, queryBody, valueText, type NotionConfig } from "./notion";
 
 const text = (value: string) => [{ plain_text: value }];
-
-describe("Notion search words", () => {
-  it("keeps phrases whole, drops common and one-letter words, and keeps at most five", () => {
-    expect(termsOf('the "travel policy" for interns, 2026!')).toEqual(["travel policy", "interns", "2026"]);
-    expect(termsOf("Budget budget BUDGET")).toEqual(["Budget"]);
-    expect(termsOf("a b c d e f g h")).toEqual(["a b c d e f g h"]);
-    expect(termsOf("one two three four five six")).toEqual(["one", "two", "three", "four", "five"]);
-    expect(termsOf("für die Reise")).toEqual(["Reise"]);
-  });
-
-  it("asks for pages whose title or a text property holds each word", () => {
-    const table = { title: "title", texts: ["a%3Ab"] };
-    expect(textFilter(table, ["travel"])).toEqual({
-      or: [
-        { property: "title", title: { contains: "travel" } },
-        { property: "a%3Ab", rich_text: { contains: "travel" } },
-      ],
-    });
-    expect(textFilter({ title: "title", texts: [] }, ["travel", "policy"])).toEqual({
-      and: [
-        { or: [{ property: "title", title: { contains: "travel" } }] },
-        { or: [{ property: "title", title: { contains: "policy" } }] },
-      ],
-    });
-  });
-});
 
 describe("Notion properties as text", () => {
   it("shows each type's value, and nothing for empty values and relations", () => {
@@ -75,36 +39,6 @@ describe("Notion properties as text", () => {
     ).toBe("A, B");
     expect(valueText({ type: "relation", relation: [{ id: "x" }] })).toBeNull();
     expect(valueText({ type: "button", button: {} })).toBeNull();
-  });
-
-  it("cuts snippets around the first match", () => {
-    const long = `${"Background. ".repeat(30)}The travel budget is fixed.`;
-    const page = {
-      object: "page" as const,
-      id: "p",
-      properties: {
-        Name: { type: "title", title: text("Budget") },
-        Intro: { type: "rich_text", rich_text: text("Nothing here.") },
-        Notes: { type: "rich_text", rich_text: text(long) },
-      },
-    };
-    const snippet = snippetOf(page, ["travel"]);
-    expect(snippet.startsWith("…")).toBe(true);
-    expect(snippet).toContain("The travel budget is fixed.");
-    expect(snippetOf(page, ["missing"])).toBe("Nothing here.");
-    expect(
-      snippetOf(
-        {
-          object: "page",
-          id: "p",
-          properties: {
-            Name: { type: "title", title: text("A") },
-            Team: { type: "select", select: { name: "Ops" } },
-          },
-        },
-        [],
-      ),
-    ).toBe("Team: Ops");
   });
 });
 

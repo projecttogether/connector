@@ -2,9 +2,11 @@
 
 ProjectTogether's open-source memory layer for AI agents: one connection
 for agents and bots to everything an organization keeps in its Handbook,
-Logbook, Library, CRM, Notion and IT Knowledge Base. Connector asks each app when someone asks, checks
-what that person may see before it returns anything, links every result to
-its source, and orders results by which source wins when they disagree.
+Logbook, Library, CRM, Notion and IT Knowledge Base. Connector asks each
+app when someone asks, or searches its own index of what an app sent (and
+of Notion's pages, which it reads every few minutes), checks what that
+person may see before it returns anything, links every result to its
+source, and orders results by which source wins when they disagree.
 
 - **One MCP connection for every agent.** Claude, ChatGPT, Le Chat and any
   other MCP client connect once, with OAuth sign-in or a personal token, and
@@ -15,9 +17,9 @@ its source, and orders results by which source wins when they disagree.
   and Library notes (by signed webhooks), CRM contacts, organizations,
   deals, events and meetings (live, with an API key), Notion databases
   (the chosen ones, or every one shared with the integration), each at its
-  own level, whose pages agents search and list by their fields (live,
-  with an integration), and IT Knowledge Base pages with the site's own
-  groups (by signed webhook).
+  own level, whose pages agents search by their text and list by their
+  fields (read every few minutes, with an integration), and IT Knowledge
+  Base pages with the site's own groups (by signed webhook).
 - **Source order.** Purpose and rules, decisions in force, knowledge base,
   logbook history, records, library: every result carries its level, and
   `get_context` groups a topic by it and points out decisions that are newer

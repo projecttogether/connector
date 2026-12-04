@@ -6,7 +6,7 @@ import { config } from "../config";
 import type { Db } from "../db/client";
 import { activity, items, sources } from "../db/schema";
 import { getSetting, putSetting } from "../core/settings";
-import { getSource, inSourceOrder, isWebhookKind, kindOf, secretOf, secretState } from "./service";
+import { getSource, inSourceOrder, kindOf, secretOf, secretState } from "./service";
 import type { SourceRow } from "./types";
 import { administerSource } from "./use";
 
@@ -14,9 +14,10 @@ import { administerSource } from "./use";
  * Source health (docs/architecture.md, "Source health"): how each source is
  * doing. Four signals make it up: the last check of a live source (an
  * admin's button or the worker, as Connector itself), the last delivery or
- * refused delivery of a webhook source, the reads of agents and bots in the
- * activity log, and whether its credentials are there and readable. This
- * module records checks and deliveries, and judges all four signals.
+ * refused delivery of a webhook source or the last sync of a synced source,
+ * the reads of agents and bots in the activity log, and whether its
+ * credentials are there and readable. This module records checks,
+ * deliveries and syncs, and judges all four signals.
  *
  * One judgment, so "working" means the same everywhere, for two readers:
  * - `sourcesHealth` (the status page): a state per source, the problems
@@ -65,11 +66,12 @@ export async function checkSource(db: Db, id: string): Promise<SourceCheck> {
 /**
  * Checks every enabled live source (SOURCE_CHECK_MINUTES), so a refused
  * token or an app that is down shows on the status page before people
- * notice. Webhook sources report through their deliveries instead.
+ * notice. Webhook sources report through their deliveries instead, synced
+ * sources through their syncs.
  */
 export async function checkLiveSources(db: Db): Promise<number> {
   const rows = (await db.select().from(sources).where(eq(sources.enabled, true))).filter(
-    (row) => !isWebhookKind(row.kind),
+    (row) => SOURCE_KIND_INFO[kindOf(row)].delivery === "live",
   );
   await Promise.all(rows.map((row) => runCheck(db, row)));
   await putSetting(db, SOURCE_CHECKS_SETTING, { at: new Date().toISOString() });
@@ -103,6 +105,25 @@ export async function recordDelivery(db: Db, row: SourceRow, delivery: Delivery)
     .update(sources)
     .set({ lastDeliveryAt: sql`now()`, status: statusNow(true, delivery.message) })
     .where(eq(sources.id, row.id));
+}
+
+/**
+ * Marks a sync of a synced source (Notion): the status, and when it read
+ * everything, the time it started (`readAt`), so a change to the source
+ * during the sync counts as after it.
+ */
+export async function recordSync(
+  db: Db,
+  id: string,
+  sync: { ok: boolean; message: string; readAt: Date | null },
+) {
+  await db
+    .update(sources)
+    .set({
+      status: statusNow(sync.ok, sync.message),
+      ...(sync.readAt ? { lastDeliveryAt: sync.readAt } : {}),
+    })
+    .where(eq(sources.id, id));
 }
 
 type Requests = {
@@ -209,7 +230,8 @@ function judgeSource(row: SourceRow, requests: Requests | undefined): SourceVerd
       },
     };
   }
-  const webhook = isWebhookKind(kind);
+  const delivery = SOURCE_KIND_INFO[kind].delivery;
+  const webhook = delivery === "webhook";
   if (webhook && !has("webhookSecret")) {
     return {
       state: "setup",
@@ -254,7 +276,17 @@ function judgeSource(row: SourceRow, requests: Requests | undefined): SourceVerd
       },
     };
   }
-  if (!webhook && !row.status) return { state: "unchecked", problem: null };
+  if (delivery === "sync" && !row.lastDeliveryAt) {
+    return {
+      state: "waiting",
+      problem: {
+        severity: "warning",
+        title: `Connector is reading ${name} for the first time`,
+        detail: `The worker reads every page of its databases from ${app}, about two a second; searches find the pages read so far. This clears when it has read them all.`,
+      },
+    };
+  }
+  if (delivery === "live" && !row.status) return { state: "unchecked", problem: null };
   return { state: "ok", problem: null };
 }
 
@@ -280,7 +312,7 @@ export async function sourcesHealth(db: Db): Promise<{
   const requests = await requestsBySlug(db);
   const sourceHealth: SourceHealth[] = rows.map((row) => {
     const kind = kindOf(row);
-    const webhook = isWebhookKind(kind);
+    const delivery = SOURCE_KIND_INFO[kind].delivery;
     const used = requests.get(row.slug);
     const verdict = judgeSource(row, used);
     if (verdict.problem) {
@@ -292,10 +324,10 @@ export async function sourcesHealth(db: Db): Promise<{
       name: row.name,
       kind,
       enabled: row.enabled,
-      delivery: webhook ? "webhook" : "live",
+      delivery,
       state: verdict.state,
       status: row.status ?? null,
-      items: webhook ? (itemCounts.get(row.id) ?? 0) : null,
+      items: delivery === "live" ? null : (itemCounts.get(row.id) ?? 0),
       lastDeliveryAt: iso(row.lastDeliveryAt),
       requests: {
         total: used?.total ?? 0,

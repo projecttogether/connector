@@ -33,4 +33,20 @@ describe("worker heartbeat", () => {
     stopHeartbeat();
     await job.stop();
   });
+
+  it("tells a running job to end when the worker stops", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const job = every(
+      { name: "notion-sync", minutes: 1, firstDelayMs: 1_000, maxRunMinutes: 30 },
+      (given) => {
+        signal = given;
+        return new Promise<void>((resolve) => given.addEventListener("abort", () => resolve()));
+      },
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(signal?.aborted).toBe(false);
+    await job.stop();
+    expect(signal?.aborted).toBe(true);
+  });
 });
