@@ -70,10 +70,10 @@ function tsQuery(text: string): SQL {
   );
 }
 
-/** Most words of a query that count one by one. */
+/** Most words of a query that count one by one, after the common ones went. */
 const MAX_WORDS = 12;
 
-/** The words of a query, without the signs around them; a word with a minus before it (left out) does not count. */
+/** The words of a query (at most 50), without the signs around them; a word with a minus before it does not count. */
 export function wordsOf(query: string): string[] {
   const words: string[] = [];
   for (const part of query.split(/\s+/)) {
@@ -81,7 +81,7 @@ export function wordsOf(query: string): string[] {
     const word = part.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").slice(0, 100);
     if (word && !words.some((other) => other.toLowerCase() === word.toLowerCase())) words.push(word);
   }
-  return words.slice(0, MAX_WORDS);
+  return words.slice(0, 50);
 }
 
 const textArray = (values: string[]) =>
@@ -94,14 +94,14 @@ const textArray = (values: string[]) =>
  * The words that narrow a search: those no search language counts as too
  * common ("wie", "the"). The `simple` configuration keeps every word, so
  * without this a question's small words would match almost every item.
- * None for a query with a quoted phrase.
+ * None for a query with a quoted phrase or a word left out.
  */
 async function searchWords(db: DbOrTx, query: string): Promise<string[]> {
-  // A quoted phrase asks for exactly that: no words one by one.
-  if (query.includes('"')) return [];
+  // A quoted phrase or a word left out (`-wifi`) asks for exactly that: no words one by one.
+  if (query.includes('"') || /(?:^|\s)-[\p{L}\p{N}]/u.test(query)) return [];
   const words = wordsOf(query);
   const languages = config().searchConfigs.filter((language) => language !== "simple");
-  if (words.length === 0 || languages.length === 0) return words;
+  if (words.length === 0 || languages.length === 0) return words.slice(0, MAX_WORDS);
   const { rows } = await db.execute<{ word: string }>(sql`
     select word from unnest(${textArray(words)}) with ordinality as w(word, n)
     where ${sql.join(
@@ -109,7 +109,7 @@ async function searchWords(db: DbOrTx, query: string): Promise<string[]> {
       sql` and `,
     )}
     order by n`);
-  return rows.map((row) => row.word);
+  return rows.map((row) => row.word).slice(0, MAX_WORDS);
 }
 
 /** One word in every search configuration. */

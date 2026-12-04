@@ -40,8 +40,14 @@ describe("Notion's sync", () => {
     expect(needsRead(stored({ changedAt: "2026-11-19T09:15:00.000Z" }), page(), TABLE)).toBe(true);
     expect(needsRead(stored(), page(), { ...TABLE, name: "Handbook" })).toBe(true);
     expect(needsRead(stored(), page(), { ...TABLE, id: "aaaaaaaa-0000-4000-8000-00000000000b" })).toBe(true);
-    // Notion gives edit times to the minute: read a minute after the edit, it may have changed since.
+    // Notion gives edit times to the minute: listed a minute after the edit, it may have changed since.
     expect(needsRead(stored({ storedAt: "2026-11-20T09:16:00.000Z" }), page(), TABLE)).toBe(true);
+    const metadata = { database: "Wiki", databaseId: TABLE.databaseId, tableId: TABLE.id };
+    const listedAt = (at: string) => ({ ...metadata, listedAt: Date.parse(at) });
+    expect(needsRead(stored({ metadata: listedAt("2026-11-20T09:16:00.000Z") }), page(), TABLE)).toBe(true);
+    expect(needsRead(stored({ metadata: listedAt("2026-11-20T09:20:00.000Z") }), page(), TABLE)).toBe(false);
+    // Its content was missing.
+    expect(needsRead(stored({ metadata: { ...metadata, unread: true } }), page(), TABLE)).toBe(true);
   });
 
   it("keeps a page's title, text properties as its summary, content and database", () => {
@@ -75,6 +81,7 @@ describe("Notion's sync", () => {
       stopped: false,
       pages: 1234,
       read: 10,
+      unread: 0,
       left: 0,
       removed: 0,
       names: ["Wiki", "Meeting notes"],
@@ -87,8 +94,8 @@ describe("Notion's sync", () => {
     expect(syncMessage({ ...result, complete: false, left: 234 })).toBe(
       "Reading Notion: 1,000 of 1,234 pages so far",
     );
-    expect(syncMessage({ ...result, capped: true })).toBe(
-      "Read 1,234 pages of Wiki, Meeting notes. More than 10,000 pages: Connector keeps the 10,000 edited last",
+    expect(syncMessage({ ...result, capped: true, unread: 2 })).toBe(
+      "Read 1,234 pages of Wiki, Meeting notes. There are more pages: Connector keeps 10,000 of them. Notion did not give the content of 2 pages: Connector reads them again next time",
     );
   });
 });

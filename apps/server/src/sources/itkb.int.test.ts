@@ -271,6 +271,11 @@ describe("IT Knowledge Base", () => {
     // A page with every word comes before one with more of the words but not all.
     expect((await ids("guest wifi visitors"))[0]).toBe("itkb:page:tool.guest_wifi");
     expect(await ids('"office network"')).toEqual(["itkb:page:tool.vpn"]);
+    // A word with a minus before it leaves out the pages that have it.
+    expect((await ids("network -wifi")).sort()).toEqual([
+      "itkb:page:guideline.passwords",
+      "itkb:page:tool.vpn",
+    ]);
   });
 
   it("refuses deliveries with another secret or another shape", async () => {

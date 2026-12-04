@@ -27,8 +27,9 @@ Notion no longer has ([Notion](#notion)).
 The index finds an item by any word of its title, summary, facts and text,
 in each search language (`SEARCH_LANGUAGES`): items with more of the
 search's words come first, words too common to say anything ("the", "wie")
-do not count, and a "quoted phrase" must be there whole. So a question
-finds the pages that answer it. A result shows the passage with the words.
+do not count. A "quoted phrase" must be there whole, and a word with a
+minus before it (`-wifi`) leaves out the items that have it; such a search
+needs every other word. So a question finds the pages that answer it. A result shows the passage with the words.
 
 Items have IDs of the form `<source slug>:<type>:<id in the app>`, e.g.
 `logbook:decision:0196…`. Every item links back to its page in the app.
@@ -254,16 +255,20 @@ the databases in Notion.
 
 Notion's API cannot search the text of pages, so Connector reads the
 pages of these databases into its search index. The worker reads each
-Notion source every `NOTION_SYNC_MINUTES` (5), and at once after a change
-to the source: it lists every page of the databases, reads the content of
-the pages that are new or changed since, and removes pages that are
-trashed, moved or no longer shared, and the databases the source no longer
-has. A database taken out of the source's settings leaves searches at
+Notion source every `NOTION_SYNC_MINUTES` (5), and soon after a change to
+the source (several Notion sources take turns, up to 10 minutes each): it
+lists every page of the databases, reads the content of the pages that are
+new or changed since, and removes pages that are trashed, moved or no
+longer shared, and the databases the source no longer has. A shared
+database that Notion's search leaves out once stays until Notion says it
+is gone. A page whose content Notion does not give keeps its properties
+and is read again at the next sync. A database taken out of the source's settings leaves searches at
 once. The first read of a large workspace takes a while, about two pages a
 second (the rest of Notion's limit stays free for reading rows): the
 status shows _Waiting for content_ and how far it got, and searches find
-the pages read so far. Connector keeps up to 10,000 pages per source, the
-ones edited last, and says so when there are more.
+the pages read so far. Connector keeps up to 10,000 pages per source (in
+the order of the databases, the newest pages first) and says so when there
+are more.
 
 Searches, reading a page and recent changes (the pages edited since the
 date) use the index, so they show an edit after the next read, within a

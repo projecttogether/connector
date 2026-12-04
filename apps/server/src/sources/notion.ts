@@ -387,7 +387,7 @@ async function liveTable(context: AdapterContext, table: Table): Promise<Table |
   }
 }
 
-export const LAST_EDITED_FIRST = [{ timestamp: "last_edited_time", direction: "descending" }];
+const LAST_EDITED_FIRST = [{ timestamp: "last_edited_time", direction: "descending" }];
 
 /** A table's pages in Notion's answer to a query: not in the trash, and still in the table's database. */
 export function pagesOf(list: List, table: Table): Page[] {

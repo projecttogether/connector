@@ -203,7 +203,8 @@ request.
   word of the search (`plainto_tsquery` of each word in each
   `SEARCH_LANGUAGES` configuration plus `simple`), leaving out words that a
   language counts as too common (`numnode` of the word is 0), or the whole
-  `websearch_to_tsquery` (a search with a "quoted phrase" uses only that).
+  `websearch_to_tsquery` (a search with a "quoted phrase" or a word left
+  out, `-wifi`, uses only that).
   Ranking: an exact reference (`LB-12`) first, then items with every word,
   then by how many of the words they have, then `ts_rank`. Snippets from
   `ts_headline` of the summary, or of the text when only the text has the
@@ -229,22 +230,28 @@ refused one (`recordDelivery`, source health).
 `sources/notion-sync.ts`: the worker's job runs every minute and syncs the
 enabled Notion sources with a secret that are due (`syncDue`: never read in
 full, changed since the last complete read, or read `NOTION_SYNC_MINUTES`
-ago; a failed sync waits as long), the longest waiting first, one after
+ago; a failed sync waits as long), the one whose last sync began longest
+ago first, each read from the database just before its sync, one after
 another, so they share Notion's limit (about three requests a second per
 integration). A sync (`syncNotion`, through `administerSource` with the
 `sync` budget):
 
 1. reads the named databases' tables, and with `allShared` those Notion's
-   search finds;
-2. lists every page of each table, the last edited first (100 a request,
-   up to 10,000 pages);
+   search finds; without any table it stops before removing anything;
+2. lists every page of each table, the newest first by creation, so an
+   edit during the listing does not move a page past the cursor (100 a
+   request, up to 10,000 pages; the pages after those go);
 3. removes items Notion no longer has: pages not listed in a database
    listed in full, and the pages and tables of databases Notion says are
-   gone, that the settings no longer name or that are no longer shared (a
-   database that failed keeps its pages);
-4. reads the Markdown of each page that is new, edited, moved, or read
-   within two minutes of its edit (Notion's edit times are to the minute),
-   the last edited first, and stores it (`upsertItem`).
+   gone, that the settings no longer name or that are no longer shared. A
+   database that failed keeps its pages; a shared database that Notion's
+   search left out goes only when Notion says its table is gone;
+4. reads the Markdown of each page that is new, edited, moved, without its
+   content, or listed within two minutes of its edit (Notion's edit times
+   are to the minute), the last edited first, and stores it
+   (`upsertItem`, without NUL characters). A page whose Markdown fails is
+   stored with its properties (`unread`) and read again last at the next
+   sync; it fails the source only the first time.
 
 Requests go one after another, half a second apart, each with its own 30
 seconds; one that Notion limited (HTTP 429) or that failed on the way is

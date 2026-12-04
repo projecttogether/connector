@@ -12,7 +12,7 @@ import {
   request,
   resetDatabase,
 } from "../test/helpers";
-import { setSyncTimingForTests, syncNotion, syncNotionSources, syncSource } from "./notion-sync";
+import { setSyncTuningForTests, syncNotion, syncNotionSources, syncSource } from "./notion-sync";
 import { administerSource } from "./use";
 
 vi.mock("../auth/resolve", () => import("../test/resolve-mock"));
@@ -175,6 +175,10 @@ let peopleRefused = false;
 let limited = 0;
 /** Called at each page read. */
 let onMarkdown: (() => void) | undefined;
+/** Pages whose content Notion fails to give (HTTP 500). */
+const broken = new Set<string>();
+/** Databases Notion's search leaves out, though they are still shared. */
+const unlisted = new Set<string>();
 
 const PROPERTIES: Record<
   string,
@@ -259,6 +263,7 @@ function sharedSources() {
     ...Object.keys(SHARED_EDITED),
     ...Array.from({ length: fillers }, (_, index) => filler(index + 1).database),
   ]
+    .filter((database) => !unlisted.has(database))
     .map(dataSourceJson)
     .concat([
       // In the trash, and synced from another app (no database).
@@ -435,6 +440,17 @@ function answer(req: FakeRequest) {
   const page = match ? pagesNow().find((candidate) => candidate.id === match![1]) : undefined;
   if (page && match![2]) {
     onMarkdown?.();
+    if (broken.has(page.id)) {
+      return {
+        status: 500,
+        json: {
+          object: "error",
+          status: 500,
+          code: "internal_server_error",
+          message: "Something went wrong.",
+        },
+      };
+    }
     if (limited > 0) {
       limited -= 1;
       return {
@@ -458,7 +474,7 @@ function answer(req: FakeRequest) {
 
 beforeAll(async () => {
   notion = await startFakeApp(answer);
-  setSyncTimingForTests({ spacingMs: 0, retryAfterMs: [0, 0] });
+  setSyncTuningForTests({ spacingMs: 0, retryAfterMs: [0, 0] });
 });
 afterAll(() => notion.close());
 
@@ -549,6 +565,8 @@ describe("Notion", () => {
     peopleRefused = false;
     limited = 0;
     onMarkdown = undefined;
+    broken.clear();
+    unlisted.clear();
     notion.requests.length = 0;
   });
 
@@ -904,6 +922,81 @@ describe("Notion", () => {
     expect(await syncNotionSources(getDb())).toBe(0);
   });
 
+  it("keeps a page whose content Notion does not give with its properties, and reads it again", async () => {
+    await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
+    broken.add(POLICY);
+    // PostgreSQL stores no NUL character: the page keeps the rest of its text.
+    edits.set(OLD_POLICY, { content: "## Receipts\n\nReceipts\u0000 go to the accounting team." });
+    await sync();
+    expect((await health()).source).toMatchObject({
+      state: "failing",
+      status: { ok: false, message: "Notion answered HTTP 500: Something went wrong." },
+    });
+    const rita = await createUser();
+    expect((await found(rita.id, "travel policy"))[0]).toBe(`notion:page:${POLICY}`);
+    const expenses = await request("GET", itemPath(`notion:page:${OLD_POLICY}`), { userId: rita.id });
+    expect(expenses.body.text).toContain("Receipts go to the accounting team.");
+
+    // Still no content: the source works, and says so.
+    await sync();
+    expect((await health()).source).toMatchObject({
+      state: "ok",
+      status: {
+        ok: true,
+        message:
+          "Read 3 pages of Wiki, Meeting notes. Notion did not give the content of 1 page: Connector reads it again next time",
+      },
+    });
+    broken.clear();
+    await sync();
+    const policy = await request("GET", itemPath(`notion:page:${POLICY}`), { userId: rita.id });
+    expect(policy.body.text).toContain("Book trains at least two weeks ahead.");
+    expect((await health()).source.status.message).toBe("Read 3 pages of Wiki, Meeting notes");
+  });
+
+  it("keeps a shared database Notion's search leaves out until Notion says it is gone", async () => {
+    await connectShared();
+    await sync();
+    const rita = await createUser();
+    expect(await found(rita.id, "travel policy")).toContain(`notion:page:${POLICY}`);
+    // Notion's search lags: Wiki is still shared.
+    unlisted.add(WIKI);
+    await sync();
+    expect(await found(rita.id, "travel policy")).toContain(`notion:page:${POLICY}`);
+    // An answer without databases removes nothing.
+    for (const database of Object.keys(SHARED_EDITED)) unlisted.add(database);
+    await sync();
+    expect((await health()).source.status).toMatchObject({
+      ok: false,
+      message: "Notion shares no databases with the integration: share them with it in Notion",
+    });
+    expect(await found(rita.id, "travel policy")).toContain(`notion:page:${POLICY}`);
+    // Notion no longer shares Wiki.
+    unlisted.clear();
+    unlisted.add(WIKI);
+    revoked.add(TABLE[WIKI]!);
+    await sync();
+    expect(await found(rita.id, "travel policy")).not.toContain(`notion:page:${POLICY}`);
+    expect(await found(rita.id, "meeting")).toContain(`notion:page:${MEETING}`);
+  });
+
+  it("keeps at most the pages a source may have, and removes the others", async () => {
+    await connect([{ id: WIKI }, { id: MEETINGS, authority: "history" }]);
+    await sync();
+    const rita = await createUser();
+    expect(await found(rita.id, "team meeting")).toContain(`notion:page:${MEETING}`);
+    setSyncTuningForTests({ maxPages: 2 });
+    try {
+      await sync();
+    } finally {
+      setSyncTuningForTests({ maxPages: 10_000 });
+    }
+    expect(await found(rita.id, "team meeting")).not.toContain(`notion:page:${MEETING}`);
+    expect((await health()).source.status.message).toBe(
+      "Read 2 pages of Wiki, Meeting notes. There are more pages: Connector keeps 2 of them",
+    );
+  });
+
   it("stops at once when the worker stops, and the next run goes on", async () => {
     await connect([{ id: WIKI }, { id: MEETINGS }]);
     const stop = new AbortController();
@@ -923,11 +1016,11 @@ describe("Notion", () => {
   it("asks Notion one request after another, apart, and again when Notion limits it", async () => {
     await connect([{ id: WIKI }, { id: MEETINGS }]);
     limited = 1;
-    setSyncTimingForTests({ spacingMs: 100 });
+    setSyncTuningForTests({ spacingMs: 100 });
     try {
       await sync();
     } finally {
-      setSyncTimingForTests({ spacingMs: 0 });
+      setSyncTuningForTests({ spacingMs: 0 });
     }
     expect(queries).toHaveLength(2);
     expect(queries[1]!.at - queries[0]!.at).toBeGreaterThanOrEqual(95);
