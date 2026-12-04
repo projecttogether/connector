@@ -344,7 +344,7 @@ function answer(req: FakeRequest) {
       json: { object: "error", status: 400, code: "missing_version", message: "No version" },
     };
   let match = /^\/v1\/databases\/([0-9a-f-]+)$/.exec(req.path);
-  if (match && TITLES[match[1]!]) {
+  if (match && TITLES[match[1]!] && !revoked.has(match[1]!)) {
     const id = match[1]!;
     return {
       json: {
@@ -792,7 +792,7 @@ describe("Notion", () => {
     });
   });
 
-  it("keeps what it read when Notion refuses the integration later, and says so", async () => {
+  it("keeps what it read when Notion refuses the integration later, not a database Notion no longer has", async () => {
     const notionSource = await connect([{ id: WIKI }]);
     await sync();
     const admin = await createUser({ isAdmin: true });
@@ -811,6 +811,19 @@ describe("Notion", () => {
     expect((await health()).source).toMatchObject({
       state: "failing",
       status: { ok: false, message: "Notion refused the credentials: API token is invalid." },
+    });
+
+    // Notion no longer has the source's only database: its pages go.
+    await request("PATCH", `/api/v1/admin/sources/${notionSource.id}`, {
+      userId: admin.id,
+      body: { secret: { integrationSecret: "ntn_secret" } },
+    });
+    revoked.add(WIKI);
+    await sync();
+    expect(await found(rita.id, "travel")).toEqual([]);
+    expect((await health()).source.status).toMatchObject({
+      ok: false,
+      message: `Notion has no database ${WIKI} for the integration: share the database with it, or check its link`,
     });
   });
 
@@ -955,15 +968,25 @@ describe("Notion", () => {
   });
 
   it("keeps a shared database Notion's search leaves out until Notion says it is gone", async () => {
+    wikiArchive = true;
     await connectShared();
     await sync();
     const rita = await createUser();
     expect(await found(rita.id, "travel policy")).toContain(`notion:page:${POLICY}`);
-    // Notion's search lags: Wiki is still shared.
+    const tables = async () =>
+      (await getDb().select({ type: items.type, externalId: items.externalId }).from(items))
+        .filter((item) => item.type === "database")
+        .map((item) => item.externalId);
+    expect(await tables()).toContain(WIKI_ARCHIVE);
+    // Notion's search lags: it leaves out one of Wiki's tables, then Wiki; both are still shared.
+    wikiArchive = false;
+    await sync();
+    expect(await tables()).toContain(WIKI_ARCHIVE);
     unlisted.add(WIKI);
     await sync();
     expect(await found(rita.id, "travel policy")).toContain(`notion:page:${POLICY}`);
-    // An answer without databases removes nothing.
+    expect(await tables()).toContain(WIKI_ARCHIVE);
+    // An answer without databases removes nothing Notion still has.
     for (const database of Object.keys(SHARED_EDITED)) unlisted.add(database);
     await sync();
     expect((await health()).source.status).toMatchObject({
@@ -975,8 +998,10 @@ describe("Notion", () => {
     unlisted.clear();
     unlisted.add(WIKI);
     revoked.add(TABLE[WIKI]!);
+    revoked.add(WIKI_ARCHIVE);
     await sync();
     expect(await found(rita.id, "travel policy")).not.toContain(`notion:page:${POLICY}`);
+    expect(await tables()).not.toContain(WIKI_ARCHIVE);
     expect(await found(rita.id, "meeting")).toContain(`notion:page:${MEETING}`);
   });
 

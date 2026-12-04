@@ -98,7 +98,12 @@ const textArray = (values: string[]) =>
  */
 async function searchWords(db: DbOrTx, query: string): Promise<string[]> {
   // A quoted phrase or a word left out (`-wifi`) asks for exactly that: no words one by one.
-  if (query.includes('"') || /(?:^|\s)-[\p{L}\p{N}]/u.test(query)) return [];
+  if (query.includes('"')) return [];
+  // Left out as PostgreSQL reads it (`travel (-wifi)`, `travel - wifi`): a `!` outside the quoted words.
+  const parsed = await db.execute<{ query: string }>(
+    sql`select websearch_to_tsquery('simple', ${query})::text as query`,
+  );
+  if (parsed.rows[0]?.query.replace(/'(?:[^']|'')*'/g, "").includes("!")) return [];
   const words = wordsOf(query);
   const languages = config().searchConfigs.filter((language) => language !== "simple");
   if (words.length === 0 || languages.length === 0) return words.slice(0, MAX_WORDS);

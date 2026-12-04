@@ -237,7 +237,8 @@ integration). A sync (`syncNotion`, through `administerSource` with the
 `sync` budget):
 
 1. reads the named databases' tables, and with `allShared` those Notion's
-   search finds; without any table it stops before removing anything;
+   search finds; without any table it removes only what Notion says is
+   gone, and stops;
 2. lists every page of each table, the newest first by creation, so an
    edit during the listing does not move a page past the cursor (100 a
    request); with more than 10,000 pages it keeps the 10,000 edited last
@@ -245,8 +246,8 @@ integration). A sync (`syncNotion`, through `administerSource` with the
 3. removes items Notion no longer has: pages not listed in a database
    listed in full, and the pages and tables of databases Notion says are
    gone, that the settings no longer name or that are no longer shared. A
-   database that failed keeps its pages; a shared database that Notion's
-   search left out goes only when Notion says its table is gone;
+   database that failed keeps its pages; a shared table that Notion's
+   search left out goes only when Notion says it is gone;
 4. reads the Markdown of each page that is new, edited, moved, without its
    content, or listed within two minutes of its edit (Notion's edit times
    are to the minute), the last edited first, and stores it

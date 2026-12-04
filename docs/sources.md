@@ -260,7 +260,7 @@ the source (several Notion sources take turns, up to 10 minutes each): it
 lists every page of the databases, reads the content of the pages that are
 new or changed since, and removes pages that are trashed, moved or no
 longer shared, and the databases the source no longer has. A shared
-database that Notion's search leaves out once stays until Notion says it
+table that Notion's search leaves out once stays until Notion says it
 is gone. A page whose content Notion does not give keeps its properties
 and is read again at the next sync. A database taken out of the source's settings leaves searches at
 once. The first read of a large workspace takes a while, about two pages a

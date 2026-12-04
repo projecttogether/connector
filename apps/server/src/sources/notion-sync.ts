@@ -325,18 +325,6 @@ async function readNotion(context: AdapterContext, deadline: number, stop: Abort
       failed(error);
     }
   }
-  // Before anything is removed: an answer without tables removes nothing.
-  if (tables.length === 0) {
-    throw (
-      failure ??
-      new SourceError(
-        settings.allShared
-          ? "Notion shares no databases with the integration: share them with it in Notion"
-          : "Notion's databases have no tables to search",
-      )
-    );
-  }
-
   // Every page of the tables; with more than a source keeps, the ones edited last of all tables.
   const listed = new Map<string, { page: Page; table: Table; listedAt: number }>();
   let capped = false;
@@ -391,39 +379,35 @@ async function readNotion(context: AdapterContext, deadline: number, stop: Abort
 
   const stored = await storedItems(db, source.id);
   const listedDatabases = new Set(tables.map((table) => table.databaseId));
-  // A shared database Notion's search left out may still be shared (its search can lag): Notion says.
+  const tableIds = new Set(tables.map((table) => notionIdOf(table.id) ?? table.id));
+  // A shared table Notion's search left out may still be shared (its search can lag): Notion says.
   const stillShared = new Set<string>();
   if (settings.allShared && sharedListed && !more) {
-    const absent = new Map<string, string>();
-    for (const item of stored) {
+    const absent = stored.filter((item) => {
       const databaseId = textOf(item.metadata.databaseId);
-      if (
-        item.type === "database" &&
-        databaseId &&
-        !named.has(databaseId) &&
-        !listedDatabases.has(databaseId)
-      ) {
-        absent.set(databaseId, item.externalId);
-      }
-    }
-    for (const [databaseId, tableId] of absent) {
+      return (
+        item.type === "database" && databaseId && !named.has(databaseId) && !tableIds.has(item.externalId)
+      );
+    });
+    for (const { externalId: tableId } of absent) {
       try {
         const table = await request((context) =>
           notion(context, `data_sources/${encodeURIComponent(tableId)}`, tableStateSchema),
         );
-        if (!table.in_trash) stillShared.add(databaseId);
+        if (!table.in_trash) stillShared.add(tableId);
       } catch (error) {
         if (error === STOPPED) throw error;
         // Unless Notion says it has no such table, it stays until Notion answers.
-        if (!(error instanceof SourceError) || error.kind !== "not_found") stillShared.add(databaseId);
+        if (!(error instanceof SourceError) || error.kind !== "not_found") stillShared.add(tableId);
       }
     }
   }
 
   // What Notion no longer has, or the source no longer covers.
-  const tableIds = new Set(tables.map((table) => notionIdOf(table.id) ?? table.id));
   const gone = stored.filter((item) => {
     if (item.type === "page" ? listed.has(item.externalId) : tableIds.has(item.externalId)) return false;
+    const tableId = item.type === "page" ? textOf(item.metadata.tableId) : item.externalId;
+    if (tableId && stillShared.has(notionIdOf(tableId) ?? tableId)) return false;
     const databaseId = textOf(item.metadata.databaseId);
     if (!databaseId || complete.has(databaseId) || cut.has(databaseId) || missing.has(databaseId))
       return true;
@@ -431,7 +415,7 @@ async function readNotion(context: AdapterContext, deadline: number, stop: Abort
     if (named.has(databaseId)) return false;
     // A shared database: gone when shared databases are off, or Notion no longer shares it.
     if (!settings.allShared) return true;
-    if (!sharedListed || stillShared.has(databaseId)) return false;
+    if (!sharedListed) return false;
     return !listedDatabases.has(databaseId);
   });
   const removed = await removeItems(
@@ -439,6 +423,17 @@ async function readNotion(context: AdapterContext, deadline: number, stop: Abort
     source.id,
     gone.map((item) => item.externalId),
   );
+  // No tables: what Notion said is gone went, the rest stays until Notion answers with tables.
+  if (tables.length === 0) {
+    throw (
+      failure ??
+      new SourceError(
+        settings.allShared
+          ? "Notion shares no databases with the integration: share them with it in Notion"
+          : "Notion's databases have no tables to search",
+      )
+    );
+  }
 
   for (const table of tables) await upsertItem(db, source.id, notionTableItem(table, settings));
 
