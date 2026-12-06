@@ -277,6 +277,41 @@ describe("IT Knowledge Base", () => {
     }
   });
 
+  it("answers a bot's German question from the pages with some of its words, with the matching part of a long page", async () => {
+    const admin = await createUser({ isAdmin: true, signInGroups: [STAFF] });
+    await connect(admin);
+    for (const page of PAGES) await deliver(changed(page));
+    // A long staff page whose answer is its last section, past the bot's text limit.
+    const mailer = changed({
+      id: "tool.mailer",
+      title: "Mailer",
+      route: "/mailer",
+      file: "docs/software/mailer.md",
+      text: "",
+    });
+    await deliver({
+      ...mailer,
+      chunks: [
+        { text: "# Mailer\n\nThe mail merge tool for newsletters." },
+        { text: `## Set up\n\n${"Install it from the Workspace Marketplace. ".repeat(120)}` },
+        { text: "## Limits\n\nThe mailer sends to at most 400 recipients a day." },
+      ],
+    });
+    const token = await createAdminToken("service", "Support Agent");
+    const ask = async (query: string) =>
+      (await request("POST", "/api/v1/knowledge/search", { token, body: { query, limit: 6 } })).body
+        .results as { title: string; text: string }[];
+    // Only "VPN" and the search term "Fernzugang" are on a page: every word at once finds nothing.
+    const vpn = await ask("VPN Fernzugang einrichten Homeoffice");
+    expect(vpn[0]?.title).toBe("VPN");
+    expect(vpn[0]?.text).toContain("VPN client");
+    // Not the title's word: then the search's snippet is from the page's summary and the bot gets the page's start.
+    const limits = await ask("Limit Empfänger");
+    expect(limits[0]?.title).toBe("Mailer");
+    expect(limits[0]?.text).toContain("400 recipients a day");
+    expect(limits[0]?.text.length).toBeLessThanOrEqual(4000);
+  });
+
   it("refuses deliveries with another secret or another shape", async () => {
     const admin = await createUser({ isAdmin: true });
     await connect(admin);
