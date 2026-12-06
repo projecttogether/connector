@@ -1,5 +1,3 @@
-import { wordsOf } from "../sources/index-store";
-
 const GAP = "\n\n…\n\n";
 
 /** Shortest piece of a snippet worth looking for: shorter ones occur anywhere. */
@@ -9,13 +7,6 @@ const PROBE = 60;
 
 /** A part of the text: `text.slice(start, end)`. The blocks of a text follow each other without gaps. */
 type Block = { start: number; end: number };
-
-/** Words of at least three letters, lower case: short ones match almost every text. */
-function wordsFor(query: string): string[] {
-  return wordsOf(query)
-    .map((word) => word.toLowerCase())
-    .filter((word) => word.length >= 3);
-}
 
 /**
  * Text for comparing (lower case, no heading marks, one space for any
@@ -164,36 +155,22 @@ function render(text: string, parts: Block[]): string {
 /**
  * What a bot reads of an item, at most `max` characters: the whole text when
  * it fits; otherwise its start (the title and what the page is for), then
- * the text the search matched (`snippet`: the hit's fragment or passage),
- * then the blocks around it, then the blocks with most of the question's
- * words, then the other blocks in the page's order while they fit. The parts
- * keep the page's order; "…" marks what was left out. A bot asked about a
- * page's last section (a tool's limits at the end of a long page) then reads
- * that section, also when the question's words are not on the page but its
- * meaning is.
+ * the text the search matched (`snippet`: the hit's full-text fragment, or
+ * the passage semantic search found) and the blocks around it, then the
+ * other blocks in the page's order while they fit. The parts keep the page's
+ * order; "…" marks what was left out. A bot asked about a page's last
+ * section (a tool's limits at the end of a long page) then reads that
+ * section when the search matched it. Without a match in the text, the
+ * excerpt is the text's start, as before.
  */
-export function excerptFor(text: string, query: string, max: number, snippet = ""): string {
+export function excerptFor(text: string, max: number, snippet = ""): string {
   if (text.length <= max) return text;
   const blocks = blocksOf(text, Math.floor(max / 2), Math.floor(max / 4));
   if (blocks.length === 0) return text.slice(0, max);
-  const words = wordsFor(query);
   const spans = snippetSpans(text, snippet).map((span) => lineSpan(text, span, Math.floor(max / 2)));
   const overlaps = (block: Block) => spans.some((span) => span.start < block.end && span.end > block.start);
-  const scores = blocks.map((block) => {
-    const lower = text.slice(block.start, block.end).toLowerCase();
-    return words.filter((word) => lower.includes(word)).length;
-  });
   const rest = blocks.slice(1);
-  const candidates = [
-    ...spans,
-    ...rest.filter(overlaps),
-    ...rest
-      .map((block, index) => ({ block, score: scores[index + 1]! }))
-      .filter(({ score }) => score > 0)
-      .sort((a, b) => b.score - a.score || a.block.start - b.block.start)
-      .map(({ block }) => block),
-    ...rest,
-  ];
+  const candidates = [...spans, ...rest.filter(overlaps), ...rest];
   const chosen: Block[] = [blocks[0]!];
   for (const candidate of candidates) {
     if (render(text, [...chosen, candidate]).length <= max) chosen.push(candidate);

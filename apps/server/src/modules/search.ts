@@ -109,7 +109,6 @@ router.post("/knowledge/search", async (c) => {
       url: result.url,
       text: excerptFor(
         items[index]?.text || plain(result.snippet) || result.title,
-        input.query,
         MAX_KNOWLEDGE_TEXT,
         plain(result.snippet),
       ),
