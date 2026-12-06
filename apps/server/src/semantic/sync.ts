@@ -70,6 +70,8 @@ async function collectionFor(db: Db, semantic: SemanticConfig, signal: AbortSign
   if (typeof stored?.collection === "string" && stored.collection !== name) {
     await deleteCollection(semantic, stored.collection, signal);
   }
+  // Not trusted until it is made whole (with its payload indexes).
+  if (stored) await deleteSetting(db, "semantic");
   await deleteCollection(semantic, name, signal);
   await createCollection(semantic, name, probe!.length, signal);
   await putSetting(db, "semantic", { collection: name, model: semantic.model, size: probe!.length });
