@@ -51,13 +51,20 @@ function normalize(text: string): { value: string; at: number[] } {
 
 /**
  * Where in `text` the hit's snippet is (a full-text fragment, or the passage
- * semantic search found): each of its pieces ("…" separates fragments) as a
- * span, found whole or by its start and end.
+ * semantic search found): the whole snippet when the text has it (a passage
+ * may contain "…" itself), else each of its pieces ("…" separates fragments)
+ * as a span, found whole or by its start and end.
  */
 function snippetSpans(text: string, snippet: string): Block[] {
   const { value, at } = normalize(text);
   const spans: Block[] = [];
   const add = (from: number, to: number) => spans.push({ start: at[from]!, end: at[to - 1]! + 1 });
+  const all = normalize(snippet.replace(/^[\s…]+|[\s…]+$/g, "")).value.trim();
+  const found = all.length >= MIN_PIECE ? value.indexOf(all) : -1;
+  if (found >= 0) {
+    add(found, found + all.length);
+    return spans;
+  }
   for (const part of snippet.split("…")) {
     const piece = normalize(part).value.trim();
     if (piece.length < MIN_PIECE) continue;

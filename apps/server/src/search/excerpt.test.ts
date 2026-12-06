@@ -119,4 +119,20 @@ describe("excerptFor", () => {
     expect(excerpt.length).toBeLessThanOrEqual(4000);
     expect(excerpt.endsWith("…")).toBe(true);
   });
+
+  it("finds a passage that contains an ellipsis itself", () => {
+    const menu = "Open the menu at the top right of the mailer window and choose More";
+    const rest = " to see every setting that the mailer offers for your account today.";
+    const text = [
+      "# Mailer\n\nThe mail merge tool.",
+      `## Set up\n\n${menu}. ${"Install it from the Workspace Marketplace. ".repeat(43)}`,
+      `## Templates\n\nClick Templates${rest} ${"Templates live in Drive. ".repeat(74)}`,
+      `## Reports\n\n${"Reports come by email. ".repeat(30)}`,
+      `## Quota\n\n${menu}…${rest}\n\nThe mailer sends to at most 400 recipients a day.`,
+    ].join("\n\n");
+    // Each half of the passage is also in an earlier section; the whole is only under "Quota".
+    const passage = `${menu}…${rest}`;
+    const excerpt = excerptFor(text, "Wie viele Empfänger?", 4000, passage);
+    expect(excerpt).toContain("400 recipients a day");
+  });
 });
