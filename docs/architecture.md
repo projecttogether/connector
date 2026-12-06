@@ -69,6 +69,7 @@ One Docker image, one Node.js entry point (`apps/server/src/main.ts`);
 - **worker**: syncs the Keycloak directory (`DIRECTORY=keycloak`), checks
   the live sources every `SOURCE_CHECK_MINUTES` for the status page,
   reads the Notion sources into the index (`NOTION_SYNC_MINUTES`),
+  keeps Qdrant in step with the index (`QDRANT_URL`, every minute),
   rebuilds the index's search data when `SEARCH_LANGUAGES` changed, and
   removes
   expired OAuth requests and tokens, OAuth clients without a grant,
@@ -84,7 +85,8 @@ waits for them (a Notion sync ends at its next request); a job cut short
 starts over at the next start, and none leaves half a result: the index
 rebuild stores its languages only at the end, the Keycloak sync is one
 transaction, a Notion sync stores each page on its own and marks the
-source read only when it has read every page. Logbook and Library send a delivery again until it is
+source read only when it has read every page, and the semantic sync marks
+an item done only after Qdrant has its vectors. Logbook and Library send a delivery again until it is
 answered with 200, with the item's whole current content.
 
 The operator command (`apps/server/src/cli.ts`, `cli` in the image) is a
@@ -115,7 +117,10 @@ PostgreSQL holds everything (`apps/server/src/db/schema/`).
   type, reference (`LB-12`), title, URL, summary, body, status, `in_force`,
   metadata, related references,
   `visibility` (`all` or `groups`) with `visibility_groups`
-  (`group:<name>`, `kc:<Keycloak group ID>`), dates, `search_vector`.
+  (`group:<name>`, `kc:<Keycloak group ID>`), dates, `search_vector`;
+  for semantic search `vectors_updated_at` and `vectors_hash`.
+  `vector_removals`: removed items whose vectors Qdrant may still hold
+  (a trigger on `items` adds them).
 - `source_links`, `link_requests`: linked accounts (encrypted tokens) and
   links in progress (hashed state, encrypted PKCE verifier).
 - `credentials`: personal tokens (`cn_pat_`), service tokens (`cn_svc_`),
@@ -125,7 +130,11 @@ PostgreSQL holds everything (`apps/server/src/db/schema/`).
   `oauth_requests`: the OAuth server.
 - `activity`: what agents, personal tokens and bots asked (no results).
   `audit_log`: admin changes and directory changes, never secrets.
-  `settings`: app state (search languages of the index, last directory sync).
+  `settings`: app state (search languages of the index, last directory
+  sync, Qdrant's collection).
+
+Qdrant (optional, [Semantic search](#semantic-search)) holds only vectors
+derived from `items`: PostgreSQL stays the record.
 
 ## Access
 
@@ -209,9 +218,63 @@ request.
   then by how many of the words they have, then `ts_rank`. Snippets from
   `ts_headline` of the summary, or of the text when only the text has the
   words, with `\u0002`/`\u0003` marks (stripped for agents and bots).
+  With `QDRANT_URL`, semantic search runs alongside and the two lists are
+  fused ([Semantic search](#semantic-search)).
 - **Activity**: every read by an agent, token or bot is recorded
   (`logActivity`); web app reads are not. A failure is kept in Connector's
   own words (the `SourceError`'s diagnostic), never what the app said.
+
+## Semantic search
+
+Optional (`QDRANT_URL`, `EMBEDDINGS_*`; `apps/server/src/semantic/`):
+the index is searched by meaning as well as by words, so a German question
+finds an English page and a question in other words finds the passage
+that answers it. Every source whose items are in the index gets it; live
+sources (Handbook, CRM) keep their own search.
+
+- **Passages** (`passages.ts`): an item's summary and text in pieces of
+  whole paragraphs, up to 1,200 characters, at most 200; each is embedded
+  with the item's title in front.
+- **Qdrant** (`qdrant.ts`): one collection per model
+  (`connector_<model>_<hash>`, cosine). A point is one passage: its vector
+  and, as payload, `item_id`, `source_id`, `passage` and the item's
+  `visibility` and `groups`; never text. Point IDs follow from item and
+  passage, so writing an item again replaces its points.
+- **Sync** (`sync.ts`, the worker, every minute): PostgreSQL decides what
+  is due. An item is due while `vectors_updated_at` differs from
+  `updated_at` (every delivery sets `updated_at`); one sent again
+  unchanged (same passages, visibility and model, `vectors_hash`) is
+  marked done without embedding. A trigger notes every removed item in
+  `vector_removals`, in the same transaction, however it goes (a delivery,
+  a Notion sync, a removed source); the sync deletes their points, then
+  the rows. An item is marked done only after Qdrant has its points (and
+  only if it did not change meanwhile), so a restart or a failing service
+  leaves the rest due; the hash is cleared before Qdrant changes and set
+  again with the mark. A run stops after 10 minutes; the next goes on.
+- **Starting over:** the collection is trusted only while the `semantic`
+  setting names it and Qdrant has it. A new model, or Qdrant without the
+  collection, marks every item due, then makes a new one. While semantic
+  search is off, the removals wait for 30 days, so turning it on again
+  goes on where it stopped; after that, the collection is forgotten.
+- **Search** (`search.ts`, `index-store.ts`): the query is embedded and
+  Qdrant asked within half of `SOURCE_TIMEOUT_SECONDS` (5 seconds at
+  most), so full-text results never wait past the source's deadline; a
+  quoted phrase or a left-out word skips it. Qdrant returns the nearest items of the source,
+  each once by its nearest passage (`query/groups` by `item_id`), filtered
+  by `source_id` and the caller's visibility keys (items for everyone, or
+  for any of a person's keys, or for all of a bot's audience keys). Every
+  item is then checked in PostgreSQL like a full-text result (visibility,
+  the source's `scope`) and must be embedded as it is now
+  (`vectors_updated_at` = `updated_at`); its snippet is the passage that
+  matched.
+  `fuse` merges both lists: precise full-text results (the exact
+  reference, or every word) first, in their order; the rest by reciprocal
+  rank fusion (k = 60). Measured on the IT Knowledge Base, precise hits
+  that semantic neighbours pushed down were the cost of plain fusion.
+- **Failures:** when Qdrant or the embedding service fails, search goes on
+  by words alone and the sync tries again; a warning is logged at most
+  every 10 minutes per task, and one line when it works again. Search
+  words and texts are never logged.
 
 ## Webhooks
 

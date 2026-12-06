@@ -14,6 +14,8 @@ Sentry and troubleshooting. Every environment variable is described in
   domain name that points at it.
 - **PostgreSQL 16 or later:** a database of your own, or the one
   `compose.postgres.yaml` adds.
+- **For semantic search (optional):** Qdrant and an embedding service, or
+  the ones `compose.semantic.yaml` adds (about 4 GB more memory).
 - **Caddy** (or another reverse proxy on the server) that terminates HTTPS.
 - **An OpenID Connect provider** for sign-in (Keycloak, Microsoft Entra ID,
   Google, Authentik, …), see [Identity and access](identity-and-access.md).
@@ -35,6 +37,7 @@ build.
 | `Dockerfile`            | The image. Its command (`all`, `web`, `worker`, `migrate`, `cli`) picks the role. |
 | `compose.yaml`          | A one-off `migrate`, the web app (`web`) and the `worker`.                        |
 | `compose.postgres.yaml` | Adds a PostgreSQL 18 container, for servers without a database of their own.      |
+| `compose.semantic.yaml` | Adds Qdrant and an embedding service, for [semantic search](#semantic-search).    |
 
 The image runs as an unprivileged user (uid 1000). `web` listens on port
 3000, published on `127.0.0.1:3000` for a reverse proxy on the same machine;
@@ -55,6 +58,28 @@ compresses anyway must leave `/mcp` alone.
 Platforms that run a single image (no Compose) can use the command `all`
 with `RUN_MIGRATIONS=true`: the web app and the worker then share one
 process.
+
+### Semantic search
+
+Optional: search then finds items of the index by meaning too
+([Configuration](configuration.md#semantic-search-optional)). Add
+`compose.semantic.yaml`
+(`COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.semantic.yaml`):
+
+- **Qdrant** keeps a vector per passage of each item, with the item's and
+  source's IDs and who may see it, never the text.
+- **Text Embeddings Inference** runs `BAAI/bge-m3` (multilingual) on the
+  CPU with four threads: about 4 GB of memory, 2 passages a second. It
+  downloads the model (about 2 GB) at its first start.
+
+The worker embeds what is new or changed every minute: at the first start
+the whole index (about 10 minutes per thousand passages; a page has about
+six), then what each delivery changed. Items sent again unchanged are not
+embedded again. Until an item is embedded, and whenever Qdrant or the embedding
+service does not answer, search finds it by its words alone; nothing
+fails. Neither service needs a backup: PostgreSQL stays the record, and
+the worker fills a new or emptied Qdrant again. Changing
+`EMBEDDINGS_MODEL` embeds everything again in a new collection.
 
 ## Setup
 
@@ -380,10 +405,10 @@ The settings come from two places:
   default applies. A new setting needs a line in `SETTINGS` and its own line
   below it.
 
-| Kind      | Names                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Secrets   | `DEPLOY_SSH_KEY`, `OIDC_CLIENT_SECRET`, `KEYCLOAK_CLIENT_SECRET`, `SENTRY_DSN`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Variables | `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS`, `APP_URL` (the environment's link only), `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_PROVIDER_NAME`, `OIDC_SCOPES`, `OIDC_PKCE`, `OIDC_GROUPS_CLAIM`, `OIDC_REQUIRE_EMAIL_VERIFIED`, `ADMIN_EMAILS`, `ALLOWED_EMAIL_DOMAINS`, `ACCESS_GROUPS`, `SESSION_DAYS`, `AGENT_SIGN_IN_DAYS`, `DIRECTORY`, `KEYCLOAK_CLIENT_ID`, `DIRECTORY_SYNC_MINUTES`, `OAUTH_ACCESS_TOKEN_MINUTES`, `OAUTH_REFRESH_TOKEN_DAYS`, `SOURCE_TIMEOUT_SECONDS`, `SOURCE_CHECK_MINUTES`, `NOTION_SYNC_MINUTES`, `SEARCH_LANGUAGES`, `ACTIVITY_LOG_DAYS`, `AUDIT_LOG_DAYS`, `APP_NAME`, `LOG_LEVEL`, `DATABASE_POOL_SIZE`, `DATABASE_STATEMENT_TIMEOUT_SECONDS`, `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` |
+| Kind      | Names                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Secrets   | `DEPLOY_SSH_KEY`, `OIDC_CLIENT_SECRET`, `KEYCLOAK_CLIENT_SECRET`, `SENTRY_DSN`, `QDRANT_API_KEY`, `EMBEDDINGS_API_KEY`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Variables | `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS`, `APP_URL` (the environment's link only), `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_PROVIDER_NAME`, `OIDC_SCOPES`, `OIDC_PKCE`, `OIDC_GROUPS_CLAIM`, `OIDC_REQUIRE_EMAIL_VERIFIED`, `ADMIN_EMAILS`, `ALLOWED_EMAIL_DOMAINS`, `ACCESS_GROUPS`, `SESSION_DAYS`, `AGENT_SIGN_IN_DAYS`, `DIRECTORY`, `KEYCLOAK_CLIENT_ID`, `DIRECTORY_SYNC_MINUTES`, `OAUTH_ACCESS_TOKEN_MINUTES`, `OAUTH_REFRESH_TOKEN_DAYS`, `SOURCE_TIMEOUT_SECONDS`, `SOURCE_CHECK_MINUTES`, `NOTION_SYNC_MINUTES`, `SEARCH_LANGUAGES`, `ACTIVITY_LOG_DAYS`, `AUDIT_LOG_DAYS`, `APP_NAME`, `LOG_LEVEL`, `DATABASE_POOL_SIZE`, `DATABASE_STATEMENT_TIMEOUT_SECONDS`, `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE`, `QDRANT_URL`, `EMBEDDINGS_URL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_MIN_SCORE` |
 
 The build reads one more secret, of the repository or the organization, not
 of the environment: `SENTRY_AUTH_TOKEN`
@@ -409,7 +434,9 @@ Back up together:
   stored credentials cannot be read, and admins enter them again.
 
 The index of webhook sources can also be rebuilt: Logbook and Library
-resend every item in their nightly run once the receiver lacks it. Test a
+resend every item in their nightly run once the receiver lacks it. Qdrant
+and the embedding service ([semantic search](#semantic-search)) need no
+backup: the worker fills Qdrant again from the database. Test a
 restore once: restore the database on another machine, start the app with
 the same `ENCRYPTION_KEY`, and **Check** each source.
 

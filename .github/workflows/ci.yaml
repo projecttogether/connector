@@ -74,7 +74,7 @@ jobs:
       - run: npm audit --omit=dev --omit=optional --audit-level=high
 
   integration:
-    name: Integration tests (PostgreSQL 18)
+    name: Integration tests (PostgreSQL 18, Qdrant)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -88,6 +88,10 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U connector -d connector"
           --health-interval 5s --health-timeout 3s --health-retries 20
+      # Semantic search; as in compose.dev.yaml.
+      qdrant:
+        image: qdrant/qdrant:v1.20.2
+        ports: ["6386:6333"]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

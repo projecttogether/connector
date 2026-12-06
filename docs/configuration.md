@@ -58,6 +58,27 @@ See [Agents and MCP](agents.md).
 | `SEARCH_LANGUAGES`       | `english` | PostgreSQL text search configurations for the index (Logbook, Library, IT Knowledge Base, Notion), comma-separated, e.g. `english,german`. Exact words always match. The worker rebuilds after a change. |
 | `ACTIVITY_LOG_DAYS`      | `90`      | Days the activity log keeps what agents and bots asked (with their search words); `0` records nothing.                                                                                                   |
 
+## Semantic search (optional)
+
+Finds items of the index (Logbook, Library, IT Knowledge Base, Notion's
+pages) by meaning as well as by their words: a German question finds an
+English page, a question in other words finds the passage that answers
+it. Qdrant keeps the vectors of the items' passages; an embedding service
+with an OpenAI-compatible `/embeddings` API makes them, such as
+[Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference)
+with `BAAI/bge-m3`. `compose.semantic.yaml` adds both and sets the first
+three variables ([Deployment](deployment.md#semantic-search)). Off unless
+`QDRANT_URL` and `EMBEDDINGS_URL` are both set.
+
+| Variable               | Default | Meaning                                                                                                                                                     |
+| ---------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `QDRANT_URL`           | (off)   | Qdrant's REST API, e.g. `http://qdrant:6333`.                                                                                                               |
+| `QDRANT_API_KEY`       |         | Qdrant's API key, if it has one.                                                                                                                            |
+| `EMBEDDINGS_URL`       | (off)   | The embedding service's API base, e.g. `http://embeddings/v1`; Connector adds `/embeddings`. Item texts and search words go there: run it yourself.         |
+| `EMBEDDINGS_MODEL`     |         | Required with `EMBEDDINGS_URL`: the model, e.g. `BAAI/bge-m3`. A change makes a new Qdrant collection, and the worker embeds every item again.              |
+| `EMBEDDINGS_API_KEY`   |         | Sent as a bearer token, if the service wants one.                                                                                                           |
+| `EMBEDDINGS_MIN_SCORE` | `0`     | Passages less similar to a search than this (cosine similarity, 0 to 1) are not results. Depends on the model; `0` keeps the nearest, however far they are. |
+
 ## Processes and server
 
 | Variable                             | Default                          | Meaning                                                                                                                                                             |

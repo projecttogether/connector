@@ -14,7 +14,9 @@ npm workspaces, Node.js 26, strict TypeScript.
 - `apps/server`: Hono (API under `/api/v1`, MCP under `/mcp`, OAuth under
   `/.well-known` and `/oauth`, SCIM under `/scim/v2`, webhooks under
   `/hooks`), Better Auth (OIDC sign-in under `/api/auth`), Drizzle ORM on
-  PostgreSQL, the MCP TypeScript SDK, pino logs, Sentry, Vitest.
+  PostgreSQL, optional semantic search with Qdrant and an embedding service
+  (OpenAI-compatible API), the MCP TypeScript SDK, pino logs, Sentry,
+  Vitest.
 - `apps/web`: Vite + React 19, TanStack Router and Query, Tailwind CSS 4,
   react-markdown. `src/components/ui/` holds the components (shadcn/ui and
   Radix), the app frame, the page layout, the sign-in page and the theme
@@ -38,6 +40,7 @@ apps/server/src/
   auth/            Better Auth, sign-in check and groups, credentials and admin tokens, principals
   sources/         sources (service.ts), source use (use.ts), source health (health.ts), one adapter per kind, the index, webhooks, linked accounts
   search/          federation: search, fetch, context, recent, activity log
+  semantic/        semantic search: passages, embeddings, Qdrant, the sync, fusion
   directory/       groups, Keycloak directory sync, people directory
   scim/            SCIM 2.0 server
   oauth/           OAuth 2.1 server for connected apps (MCP clients)
@@ -71,7 +74,10 @@ scripts/           build helpers, the public repository check
   on every delivery and deleted on removal, and Notion's pages, which the
   worker reads every few minutes and removes when Notion no longer has them
   (Notion's API cannot search page text). Never copy live sources into the
-  database.
+  database. Qdrant (semantic search) holds only vectors of the index's
+  items with IDs and visibility, never texts; PostgreSQL decides what is
+  due and what is removed (`semantic/sync.ts`), and search checks every
+  semantic result in PostgreSQL.
 - **Adapters** implement `Adapter` (`sources/types.ts`), throw
   `SourceError` with short plain messages and a kind (callers branch on the
   kind, never on a status or a message; what the app said stays out of the

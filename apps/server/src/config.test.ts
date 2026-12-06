@@ -73,4 +73,34 @@ describe("config", () => {
     expect(configWith({ SESSION_DAYS: "14", AGENT_SIGN_IN_DAYS: "0" })).not.toThrow();
     expect(configWith({ OIDC_REQUIRE_EMAIL_VERIFIED: "false" })().OIDC_REQUIRE_EMAIL_VERIFIED).toBe(false);
   });
+
+  it("turns semantic search on only with Qdrant, the embedding service and its model", () => {
+    expect(configWith({})().semantic).toBeNull();
+    expect(configWith({ QDRANT_URL: "http://qdrant:6333" })).toThrow(
+      /EMBEDDINGS_URL: Semantic search needs both QDRANT_URL and EMBEDDINGS_URL/,
+    );
+    process.env = { ...original };
+    expect(configWith({ EMBEDDINGS_URL: "http://embeddings/v1", EMBEDDINGS_MODEL: "BAAI/bge-m3" })).toThrow(
+      /QDRANT_URL: Semantic search needs both/,
+    );
+    process.env = { ...original };
+    expect(configWith({ QDRANT_URL: "http://qdrant:6333", EMBEDDINGS_URL: "http://embeddings/v1" })).toThrow(
+      /EMBEDDINGS_MODEL: Name the embedding model/,
+    );
+    process.env = { ...original };
+    const semantic = configWith({
+      QDRANT_URL: "http://qdrant:6333/",
+      EMBEDDINGS_URL: "http://embeddings/v1/",
+      EMBEDDINGS_MODEL: "BAAI/bge-m3",
+      EMBEDDINGS_MIN_SCORE: "0.4",
+    })().semantic;
+    expect(semantic).toEqual({
+      qdrantUrl: "http://qdrant:6333",
+      qdrantApiKey: null,
+      embeddingsUrl: "http://embeddings/v1",
+      model: "BAAI/bge-m3",
+      embeddingsApiKey: null,
+      minScore: 0.4,
+    });
+  });
 });

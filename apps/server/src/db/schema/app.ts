@@ -129,6 +129,13 @@ export const items = pgTable(
     occurredAt: timestamp("occurred_at", { withTimezone: true }),
     changedAt: timestamp("changed_at", { withTimezone: true }),
     searchVector: tsvector("search_vector"),
+    /**
+     * Semantic search (QDRANT_URL): the `updated_at` the item's vectors in
+     * Qdrant were made from; another value (or none) while they are due.
+     */
+    vectorsUpdatedAt: timestamp("vectors_updated_at", { withTimezone: true }),
+    /** What those vectors were made of (model, passages, visibility), to skip unchanged items. */
+    vectorsHash: text("vectors_hash"),
     ...timestamps,
   },
   (table) => [
@@ -136,8 +143,21 @@ export const items = pgTable(
     index("idx_items_source_ref").on(table.sourceId, table.ref),
     index("idx_items_changed").on(table.changedAt),
     index("idx_items_search").using("gin", table.searchVector),
+    index("idx_items_vectors_due")
+      .on(table.updatedAt)
+      .where(sql`${table.vectorsUpdatedAt} is distinct from ${table.updatedAt}`),
   ],
 );
+
+/**
+ * Items removed from the index whose vectors Qdrant may still hold; a
+ * trigger on `items` adds each removed item (migration 0004), the worker
+ * removes its vectors and then the row.
+ */
+export const vectorRemovals = pgTable("vector_removals", {
+  itemId: uuid("item_id").primaryKey(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /**
  * Groups of the directory: pushed by SCIM (e.g. IAM), synced from
