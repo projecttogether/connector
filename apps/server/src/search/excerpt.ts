@@ -160,14 +160,16 @@ function render(text: string, parts: Block[]): string {
  * other blocks in the page's order while they fit. The parts keep the page's
  * order; "…" marks what was left out. A bot asked about a page's last
  * section (a tool's limits at the end of a long page) then reads that
- * section when the search matched it. Without a match in the text, the
- * excerpt is the text's start, as before.
+ * section when the search matched it. Without a match after the text's
+ * first `max` characters, the excerpt is that start, as before.
  */
 export function excerptFor(text: string, max: number, snippet = ""): string {
   if (text.length <= max) return text;
   const blocks = blocksOf(text, Math.floor(max / 2), Math.floor(max / 4));
   if (blocks.length === 0) return text.slice(0, max);
   const spans = snippetSpans(text, snippet).map((span) => lineSpan(text, span, Math.floor(max / 2)));
+  // No match, or one in the start: the start, as before.
+  if (spans.every((span) => span.end <= max)) return text.slice(0, max);
   const overlaps = (block: Block) => spans.some((span) => span.start < block.end && span.end > block.start);
   const rest = blocks.slice(1);
   const candidates = [...spans, ...rest.filter(overlaps), ...rest];

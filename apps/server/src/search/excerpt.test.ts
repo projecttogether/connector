@@ -33,6 +33,14 @@ describe("excerptFor", () => {
     expect(excerpt.length).toBeLessThanOrEqual(4000);
   });
 
+  it("gives all of the start when the match is in it or there is none", () => {
+    const text = "Submit the receipts to the finance team ".repeat(105);
+    expect(excerptFor(text, 4000, "A summary that is not in the text.")).toBe(text.slice(0, 4000));
+    expect(excerptFor(text, 4000, "the receipts to the finance team Submit the receipts")).toBe(
+      text.slice(0, 4000),
+    );
+  });
+
   it("splits a long text without headings at its paragraphs", () => {
     const paragraphs = Array.from({ length: 60 }, (_, index) =>
       index === 55
@@ -112,8 +120,8 @@ describe("excerptFor", () => {
 
   it("keeps the matched passage when the sections around it don't fit, and marks a cut end", () => {
     const intro = `# Mailer\n\n${"The mail merge tool for newsletters. ".repeat(26)}`;
-    const setUp = `## Set up\n\n${"Install it from the Workspace Marketplace. ".repeat(46)}`;
-    const quota = `## Quota\n\nThe mailer sends to at most 400 recipients a day. ${"Details of the quota. ".repeat(88)}`;
+    const setUp = `## Set up\n\n${"Install it from the Workspace Marketplace. ".repeat(70)}`;
+    const quota = `## Quota\n\nThe mailer sends to at most 400 recipients a day. ${"Details of the quota. ".repeat(150)}`;
     const text = [intro, setUp, quota].join("\n\n");
     // A passage from the end of "Set up" into "Quota", as semantic search returns it.
     const passage = `${setUp.slice(-600)}\n\n${quota.slice(0, 600)}`.replace(/^#{1,6}\s+/gm, "");
