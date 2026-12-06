@@ -35,7 +35,10 @@ With semantic search ([Configuration](configuration.md#semantic-search-optional)
 the index also finds items by meaning: a German question finds an English
 page, a question in other words the passage that answers it, without
 search terms written for it. Items with every word of the search still
-come first; a result found by meaning shows the passage that matched.
+come first; a result found by meaning shows the passage that matched. A
+search with a quoted phrase or a left-out word is by words alone, and a
+changed item is found by meaning again once the worker embedded it (within
+a minute or so).
 Qdrant keeps only vectors and IDs: an item removed from the index loses
 its vectors within a minute.
 

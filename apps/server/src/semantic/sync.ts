@@ -63,13 +63,15 @@ async function collectionFor(db: Db, semantic: SemanticConfig, signal: AbortSign
     return name;
   }
   const [probe] = await embed(semantic, ["Connector"], signal);
+  // Every item due again before Qdrant changes: a run cut short after the
+  // new collection exists still leaves them due.
+  await db.delete(vectorRemovals);
+  await db.update(items).set({ vectorsUpdatedAt: null, vectorsHash: null });
   if (typeof stored?.collection === "string" && stored.collection !== name) {
     await deleteCollection(semantic, stored.collection, signal);
   }
   await deleteCollection(semantic, name, signal);
   await createCollection(semantic, name, probe!.length, signal);
-  await db.delete(vectorRemovals);
-  await db.update(items).set({ vectorsUpdatedAt: null, vectorsHash: null });
   await putSetting(db, "semantic", { collection: name, model: semantic.model, size: probe!.length });
   logger.info({ collection: name, size: probe!.length }, "semantic index created");
   return name;
@@ -155,6 +157,17 @@ async function embedDue(db: Db, semantic: SemanticConfig, collection: string, si
       }
     }
     if (work.length === 0) continue;
+    // Qdrant is about to change: the stored hash no longer says what it holds
+    // until `markDone` (an item sent back to its old text meanwhile is embedded again).
+    await db
+      .update(items)
+      .set({ vectorsHash: null })
+      .where(
+        inArray(
+          items.id,
+          work.map((entry) => entry.item.id),
+        ),
+      );
     const vectors = await embed(
       semantic,
       work.flatMap((entry) => entry.texts),

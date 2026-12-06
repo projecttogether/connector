@@ -57,6 +57,7 @@ function vectorOf(text: string): number[] {
 
 let embeddings: FakeApp;
 let embeddingsDown = false;
+let embeddingsDelayMs = 0;
 const embedded = () =>
   embeddings.requests.flatMap((req) => (JSON.parse(req.body) as { input: string[] }).input).length;
 
@@ -152,7 +153,10 @@ beforeAll(async () => {
   embeddings = await startFakeApp((req) => {
     if (embeddingsDown) return { status: 503, json: { error: "down" } };
     const { input } = JSON.parse(req.body) as { input: string[] };
-    return { json: { data: input.map((text, index) => ({ index, embedding: vectorOf(text) })) } };
+    return {
+      json: { data: input.map((text, index) => ({ index, embedding: vectorOf(text) })) },
+      delayMs: embeddingsDelayMs,
+    };
   });
 });
 
@@ -169,6 +173,7 @@ beforeEach(async () => {
   await resetDatabase();
   await dropCollections();
   embeddingsDown = false;
+  embeddingsDelayMs = 0;
   embeddings.requests.length = 0;
   useSemantic();
   const source = await createSource({
@@ -200,6 +205,13 @@ describe("semantic search", () => {
     // Full-text results still count, and come first when both ways agree.
     const both = await search("zoom", { userId: staff.id });
     expect(idsOf(both)[0]).toBe("itkb:page:zoom-security");
+
+    // A word left out (or a quoted phrase) asks for exactly that: nothing merely near in meaning.
+    expect(idsOf(await search(`${QUESTION} -calendar`, { userId: staff.id }))).toEqual([]);
+
+    // Changed since the worker embedded it: not found by its old meaning until embedded again.
+    await store(sourceId, { ...BOOKING, text: "Ask the office team." });
+    expect(idsOf(await search(QUESTION, { userId: staff.id }))).not.toContain("itkb:page:book-meeting-room");
   });
 
   it("shows nobody a page they may not see", async () => {
@@ -278,6 +290,20 @@ describe("semantic search", () => {
     const withoutQdrant = await search("zoom", { userId: staff.id });
     expect(idsOf(withoutQdrant)).toEqual(["itkb:page:zoom-security"]);
     expect(withoutQdrant.sources).toEqual([expect.objectContaining({ slug: "itkb", ok: true })]);
+
+    // Slow: the embedding service answers after the source's time is up; the words' results still come in time.
+    useSemantic();
+    process.env.SOURCE_TIMEOUT_SECONDS = "2";
+    resetConfigForTests();
+    embeddingsDelayMs = 2_500;
+    try {
+      const slow = await search("zoom", { userId: staff.id });
+      expect(idsOf(slow)).toEqual(["itkb:page:zoom-security"]);
+      expect(slow.sources).toEqual([expect.objectContaining({ slug: "itkb", ok: true })]);
+    } finally {
+      delete process.env.SOURCE_TIMEOUT_SECONDS;
+      resetConfigForTests();
+    }
   });
 
   it("starts over with a new model or a lost collection, and goes on after a pause", async () => {

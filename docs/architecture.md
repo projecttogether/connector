@@ -249,19 +249,24 @@ sources (Handbook, CRM) keep their own search.
   a Notion sync, a removed source); the sync deletes their points, then
   the rows. An item is marked done only after Qdrant has its points (and
   only if it did not change meanwhile), so a restart or a failing service
-  leaves the rest due. A run stops after 10 minutes; the next goes on.
+  leaves the rest due; the hash is cleared before Qdrant changes and set
+  again with the mark. A run stops after 10 minutes; the next goes on.
 - **Starting over:** the collection is trusted only while the `semantic`
   setting names it and Qdrant has it. A new model, or Qdrant without the
-  collection, makes a new one and marks every item due. While semantic
+  collection, marks every item due, then makes a new one. While semantic
   search is off, the removals wait for 30 days, so turning it on again
   goes on where it stopped; after that, the collection is forgotten.
-- **Search** (`search.ts`, `index-store.ts`): the query is embedded (5
-  seconds at most) and Qdrant returns the nearest items of the source,
+- **Search** (`search.ts`, `index-store.ts`): the query is embedded and
+  Qdrant asked within half of `SOURCE_TIMEOUT_SECONDS` (5 seconds at
+  most), so full-text results never wait past the source's deadline; a
+  quoted phrase or a left-out word skips it. Qdrant returns the nearest items of the source,
   each once by its nearest passage (`query/groups` by `item_id`), filtered
   by `source_id` and the caller's visibility keys (items for everyone, or
   for any of a person's keys, or for all of a bot's audience keys). Every
   item is then checked in PostgreSQL like a full-text result (visibility,
-  the source's `scope`), and its snippet is the passage that matched.
+  the source's `scope`) and must be embedded as it is now
+  (`vectors_updated_at` = `updated_at`); its snippet is the passage that
+  matched.
   `fuse` merges both lists: precise full-text results (the exact
   reference, or every word) first, in their order; the rest by reciprocal
   rank fusion (k = 60). Measured on the IT Knowledge Base, precise hits

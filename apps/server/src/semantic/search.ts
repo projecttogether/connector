@@ -43,14 +43,18 @@ export async function semanticMatches(
 ): Promise<Match[]> {
   const semantic = config().semantic;
   if (!semantic || query.trim() === "") return [];
+  // Embedding and Qdrant together get half of a source's time, so the
+  // full-text results never wait past the source's deadline.
+  const ms = Math.min(5_000, config().SOURCE_TIMEOUT_SECONDS * 500);
+  const within = AbortSignal.any([signal, AbortSignal.timeout(ms)]);
   try {
-    const [vector] = await embed(semantic, [query], signal, 5_000);
+    const [vector] = await embed(semantic, [query], within, ms);
     const matches = await nearestItems(
       semantic,
       collectionName(semantic.model),
       { vector: vector!, filter: filterOf(sourceId, audience), limit, minScore: semantic.minScore },
-      signal,
-      5_000,
+      within,
+      ms,
     );
     recovered("semantic-search");
     return matches;
@@ -69,7 +73,8 @@ const RRF_K = 60;
  * results (an exact reference, or every word of the query) come first, in
  * their order: semantic neighbours do not push past them. The rest are
  * ranked by reciprocal rank fusion: an item found both ways comes first,
- * and a list's first places count most.
+ * and a list's first places count most. Without semantic results, the
+ * full-text order stays as it is.
  */
 export function fuse<T>(
   fullText: T[],
@@ -78,6 +83,7 @@ export function fuse<T>(
   precise: (result: T) => boolean,
   limit: number,
 ): T[] {
+  if (semantic.length === 0) return fullText.slice(0, limit);
   const entries = new Map<string, { result: T; precise: boolean; score: number; first: number }>();
   const add = (list: T[], offset: number, fromFullText: boolean) => {
     list.forEach((result, rank) => {

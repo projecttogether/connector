@@ -10,7 +10,9 @@ describe("fuse", () => {
   const none = () => false;
 
   it("keeps the full-text order when there are no semantic results", () => {
-    expect(ids(fuse(of("a", "b", "c"), [], key, none, 10))).toEqual(["a", "b", "c"]);
+    const precise = (entry: { id: string }) => entry.id === "c";
+    expect(ids(fuse(of("a", "b", "c"), [], key, precise, 10))).toEqual(["a", "b", "c"]);
+    expect(ids(fuse(of("a", "b", "c"), [], key, precise, 2))).toEqual(["a", "b"]);
   });
 
   it("puts items found both ways first, and each item once; full-text wins a tie", () => {

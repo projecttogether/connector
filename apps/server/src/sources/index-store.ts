@@ -93,21 +93,27 @@ const textArray = (values: string[]) =>
   )}]::text[]`;
 
 /**
+ * A quoted phrase or a word left out (`-wifi`) asks for exactly that: no
+ * words one by one, and nothing merely near in meaning.
+ */
+async function asksForExactly(db: DbOrTx, query: string): Promise<boolean> {
+  if (query.includes('"')) return true;
+  if (!query.includes("-")) return false;
+  // Left out as PostgreSQL reads it (`travel (-wifi)`, `travel - wifi`): a `!` outside the quoted words.
+  const parsed = await db.execute<{ query: string }>(
+    sql`select websearch_to_tsquery('simple', ${query})::text as query`,
+  );
+  return parsed.rows[0]?.query.replace(/'(?:[^']|'')*'/g, "").includes("!") ?? false;
+}
+
+/**
  * The words that narrow a search: those no search language counts as too
  * common ("wie", "the"). The `simple` configuration keeps every word, so
  * without this a question's small words would match almost every item.
  * None for a query with a quoted phrase or a word left out.
  */
 async function searchWords(db: DbOrTx, query: string): Promise<string[]> {
-  // A quoted phrase or a word left out (`-wifi`) asks for exactly that: no words one by one.
-  if (query.includes('"')) return [];
-  // Left out as PostgreSQL reads it (`travel (-wifi)`, `travel - wifi`): a `!` outside the quoted words.
-  if (query.includes("-")) {
-    const parsed = await db.execute<{ query: string }>(
-      sql`select websearch_to_tsquery('simple', ${query})::text as query`,
-    );
-    if (parsed.rows[0]?.query.replace(/'(?:[^']|'')*'/g, "").includes("!")) return [];
-  }
+  if (await asksForExactly(db, query)) return [];
   const words = wordsOf(query);
   const languages = config().searchConfigs.filter((language) => language !== "simple");
   if (words.length === 0 || languages.length === 0) return words.slice(0, MAX_WORDS);
@@ -396,9 +402,11 @@ export function indexAdapter(
 
   /*
    * The items nearest in meaning (semantic/search.ts), checked here like
-   * every result; the text shown is the passage that matched.
+   * every result, and only as Qdrant has them now (their vectors are of
+   * this text); the text shown is the passage that matched.
    */
   const semanticSearch = async (context: AdapterContext, query: string, limit: number): Promise<Found[]> => {
+    if (!config().semantic || (await asksForExactly(context.db, query))) return [];
     const { principal, source } = context;
     const audience: Audience =
       principal.kind === "service"
@@ -416,6 +424,7 @@ export function indexAdapter(
             items.id,
             matches.map((match) => match.itemId),
           ),
+          sql`${items.vectorsUpdatedAt} = ${items.updatedAt}`,
           visibleTo(context),
         ),
       );
