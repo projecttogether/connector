@@ -15,7 +15,7 @@ const MAX_PASSAGES = 200;
 /**
  * Most of the title before each passage: a passage and its title stay within
  * about 1,400 characters, well below the 2,048 tokens the embedding service
- * reads of an input (compose.semantic.yaml), so it never cuts a passage.
+ * reads of an input (compose.semantic.yaml), so it does not cut ordinary text.
  */
 const MAX_HEADING = 200;
 
