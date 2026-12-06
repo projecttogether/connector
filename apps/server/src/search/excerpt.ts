@@ -116,54 +116,80 @@ function blocksOf(text: string, longest: number, first: number): Block[] {
   return blocks.filter((block) => text.slice(block.start, block.end).trim() !== "");
 }
 
+/** Longest a matched span grows to whole lines, on each side. */
+const LINE_REACH = 300;
+
+/** A span grown to the start and end of its lines (within `LINE_REACH`), at most `longest` long. */
+function lineSpan(text: string, span: Block, longest: number): Block {
+  const before = text.lastIndexOf("\n", span.start - 1);
+  const after = text.indexOf("\n", span.end);
+  const start = before >= 0 && span.start - before <= LINE_REACH ? before + 1 : span.start;
+  const end = after >= 0 && after - span.end <= LINE_REACH ? after : span.end;
+  return { start, end: Math.min(end, start + longest) };
+}
+
+/**
+ * The text of some parts, in the text's order: overlapping or touching
+ * parts as one, "…" for left-out text between them and after the last.
+ */
+function render(text: string, parts: Block[]): string {
+  const sorted = [...parts].sort((a, b) => a.start - b.start);
+  let excerpt = "";
+  let end = -1;
+  for (const part of sorted) {
+    if (end >= 0 && part.start <= end) {
+      if (part.end > end) excerpt += text.slice(end, part.end);
+    } else if (end < 0) excerpt = text.slice(part.start, part.end);
+    else {
+      const between = text.slice(end, part.start);
+      const next = text.slice(part.start, part.end).trimStart();
+      excerpt =
+        between.trim() === ""
+          ? excerpt + (between.includes("\n") ? "\n\n" : " ") + next
+          : excerpt.trimEnd() + GAP + next;
+    }
+    end = Math.max(end, part.end);
+  }
+  if (text.slice(end).trim() !== "") excerpt = `${excerpt.trimEnd()}\n\n…`;
+  return excerpt.trim();
+}
+
 /**
  * What a bot reads of an item, at most `max` characters: the whole text when
  * it fits; otherwise its start (the title and what the page is for), then
- * the blocks the search matched (`snippet`: the hit's fragment or passage),
- * then the blocks with most of the question's words, then the other blocks
- * in the page's order while they fit. The blocks keep the page's order; "…"
- * marks what was left out. A bot asked about a page's last section (a
- * tool's limits at the end of a long page) then reads that section, also
- * when the question's words are not on the page but its meaning is.
+ * the text the search matched (`snippet`: the hit's fragment or passage),
+ * then the blocks around it, then the blocks with most of the question's
+ * words, then the other blocks in the page's order while they fit. The parts
+ * keep the page's order; "…" marks what was left out. A bot asked about a
+ * page's last section (a tool's limits at the end of a long page) then reads
+ * that section, also when the question's words are not on the page but its
+ * meaning is.
  */
 export function excerptFor(text: string, query: string, max: number, snippet = ""): string {
   if (text.length <= max) return text;
   const blocks = blocksOf(text, Math.floor(max / 2), Math.floor(max / 4));
   if (blocks.length === 0) return text.slice(0, max);
   const words = wordsFor(query);
-  const spans = snippetSpans(text, snippet);
-  const matched = blocks.map((block) =>
-    spans.some((span) => span.start < block.end && span.end > block.start),
-  );
+  const spans = snippetSpans(text, snippet).map((span) => lineSpan(text, span, Math.floor(max / 2)));
+  const overlaps = (block: Block) => spans.some((span) => span.start < block.end && span.end > block.start);
   const scores = blocks.map((block) => {
     const lower = text.slice(block.start, block.end).toLowerCase();
     return words.filter((word) => lower.includes(word)).length;
   });
-  const chosen = new Set([0]);
-  let size = blocks[0]!.end - blocks[0]!.start;
-  const take = (index: number) => {
-    const length = blocks[index]!.end - blocks[index]!.start;
-    if (chosen.has(index) || size + GAP.length + length > max) return;
-    chosen.add(index);
-    size += GAP.length + length;
-  };
-  const rest = blocks.map((_, index) => index).filter((index) => index > 0);
-  rest.filter((index) => matched[index]).forEach(take);
-  rest
-    .filter((index) => scores[index]! > 0)
-    .sort((a, b) => scores[b]! - scores[a]! || a - b)
-    .forEach(take);
-  rest.forEach(take);
-  let excerpt = "";
-  let end = 0;
-  for (const index of [...chosen].sort((a, b) => a - b)) {
-    const block = blocks[index]!;
-    const between = text.slice(end, block.start);
-    excerpt =
-      excerpt === "" || between.trim() === ""
-        ? excerpt + between + text.slice(block.start, block.end)
-        : excerpt.trimEnd() + GAP + text.slice(block.start, block.end).trimStart();
-    end = block.end;
+  const rest = blocks.slice(1);
+  const candidates = [
+    ...spans,
+    ...rest.filter(overlaps),
+    ...rest
+      .map((block, index) => ({ block, score: scores[index + 1]! }))
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score || a.block.start - b.block.start)
+      .map(({ block }) => block),
+    ...rest,
+  ];
+  const chosen: Block[] = [blocks[0]!];
+  for (const candidate of candidates) {
+    if (render(text, [...chosen, candidate]).length <= max) chosen.push(candidate);
   }
-  return excerpt.trim().slice(0, max);
+  return render(text, chosen).slice(0, max);
 }

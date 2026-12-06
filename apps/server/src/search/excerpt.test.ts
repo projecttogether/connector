@@ -105,4 +105,18 @@ describe("excerptFor", () => {
     expect(excerpt).toContain("…");
     expect(excerpt.length).toBeLessThanOrEqual(1200);
   });
+
+  it("keeps the matched passage when the sections around it don't fit, and marks a cut end", () => {
+    const intro = `# Mailer\n\n${"The mail merge tool for newsletters. ".repeat(26)}`;
+    const setUp = `## Set up\n\n${"Install it from the Workspace Marketplace. ".repeat(46)}`;
+    const quota = `## Quota\n\nThe mailer sends to at most 400 recipients a day. ${"Details of the quota. ".repeat(88)}`;
+    const text = [intro, setUp, quota].join("\n\n");
+    // A passage from the end of "Set up" into "Quota", as semantic search returns it.
+    const passage = `${setUp.slice(-600)}\n\n${quota.slice(0, 600)}`.replace(/^#{1,6}\s+/gm, "");
+    const excerpt = excerptFor(text, "Wie viele Empfänger?", 4000, passage);
+    expect(excerpt).toContain("400 recipients a day");
+    expect(excerpt.startsWith("# Mailer")).toBe(true);
+    expect(excerpt.length).toBeLessThanOrEqual(4000);
+    expect(excerpt.endsWith("…")).toBe(true);
+  });
 });
