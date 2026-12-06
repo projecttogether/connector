@@ -54,9 +54,11 @@ services:
   embeddings:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
     profiles: [embeddings]
-    # Four threads: about 4 GB of memory and 2 passages a second (more
-    # threads take far more memory, hardly more speed).
-    command: ["--model-id", "BAAI/bge-m3", "--max-batch-tokens", "4096"]
+    # Four threads and batches of 2048 tokens (a passage has at most 1,200
+    # characters; --auto-truncate cuts longer input instead of refusing it):
+    # about 2.6 GB of memory and 3 passages a second. Bigger batches take far
+    # more memory, no more speed.
+    command: ["--model-id", "BAAI/bge-m3", "--max-batch-tokens", "2048", "--auto-truncate"]
     environment:
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
