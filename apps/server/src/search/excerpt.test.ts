@@ -74,4 +74,35 @@ describe("excerptFor", () => {
     const fragment = "… At home, connect the VPN client before you open the file server …";
     expect(excerptFor(text, "Fernzugang", 4000, fragment)).toContain("before you open the file server");
   });
+
+  it("gives every section a fragment spans, also one without the question's words", () => {
+    const quota = `## Quota\n\nThe mailer sends to at most 400 recipients a day. ${"Details of the quota. ".repeat(60)}`;
+    const text = [
+      "# Mailer\n\nThe mail merge tool.",
+      filler("Set up", 1900),
+      filler("Templates", 1900),
+      filler("Reports", 1900),
+      quota,
+    ].join("\n\n");
+    // The fragment starts at the end of "Reports" and runs into "Quota", with spaces for line breaks.
+    const fragment =
+      "… here. Background that answers nothing here. ## Quota The mailer sends to at most 400 recipients …";
+    const excerpt = excerptFor(text, "Versand Obergrenze", 4000, fragment);
+    expect(excerpt).toContain("400 recipients a day");
+    expect(excerpt.length).toBeLessThanOrEqual(4000);
+  });
+
+  it("keeps all of a long paragraph or table eligible, and marks what it leaves out", () => {
+    const rows = Array.from({ length: 80 }, (_, index) =>
+      index === 70
+        ? "| Proton Pass | Zoom passkeys in the vault Zoom |"
+        : `| Tool ${index} | Login with Google |`,
+    );
+    const text = `# Our software\n\nEvery tool and its login.\n\n${rows.join("\n")}\n\n## Contact\n\nAsk IT.`;
+    const excerpt = excerptFor(text, "Proton Pass Zoom", 1200);
+    expect(excerpt).toContain("Zoom passkeys in the vault Zoom");
+    expect(excerpt.startsWith("# Our software")).toBe(true);
+    expect(excerpt).toContain("…");
+    expect(excerpt.length).toBeLessThanOrEqual(1200);
+  });
 });
