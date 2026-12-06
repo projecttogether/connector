@@ -23,6 +23,7 @@ import {
   recentChanges,
 } from "../search/federate";
 import { findColleagues } from "../directory/people";
+import { excerptFor } from "../search/excerpt";
 import { sourceSummaries } from "../sources/service";
 
 /**
@@ -95,7 +96,8 @@ router.post("/knowledge/search", async (c) => {
     { q: input.query, limit: input.limit, sources: undefined },
     "knowledge",
   );
-  // Bots answer from the text: each result's item, else its snippet.
+  // Bots answer from the text: each result's item (when it is long, its start
+  // and the parts the search matched), else its snippet.
   const items = await Promise.all(
     response.results.map((result) =>
       fetchItem(getDb(), principal, result.id, { log: false }).catch(() => null),
@@ -105,7 +107,12 @@ router.post("/knowledge/search", async (c) => {
     results: response.results.map((result, index) => ({
       title: result.title,
       url: result.url,
-      text: (items[index]?.text || plain(result.snippet) || result.title).slice(0, MAX_KNOWLEDGE_TEXT),
+      text: excerptFor(
+        items[index]?.text || plain(result.snippet) || result.title,
+        input.query,
+        MAX_KNOWLEDGE_TEXT,
+        plain(result.snippet),
+      ),
       section: `${result.source.name}${result.status ? ` · ${result.status}` : ""}`,
     })),
   };

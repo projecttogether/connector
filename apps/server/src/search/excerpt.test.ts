@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { excerptFor } from "./excerpt";
+
+const filler = (label: string, length: number) =>
+  `## ${label}\n\n${"Background that answers nothing here. ".repeat(Math.ceil(length / 38)).slice(0, length)}`;
+
+describe("excerptFor", () => {
+  it("keeps a text that fits", () => {
+    expect(excerptFor("# YAMM\n\nShort page.", "Yamm Limit", 4000)).toBe("# YAMM\n\nShort page.");
+  });
+
+  it("gives the section with the question's words, after the page's start, within the limit", () => {
+    const text = [
+      "# YAMM\n\nYAMM sends mail merges from Google Sheets.",
+      filler("Set up", 3000),
+      filler("Templates", 3000),
+      "## Limits\n\nYAMM sends to at most 400 recipients a day; the quota resets at midnight.",
+    ].join("\n\n");
+    const excerpt = excerptFor(text, "Yamm Verteiler Limit Empfänger", 4000);
+    expect(excerpt.length).toBeLessThanOrEqual(4000);
+    expect(excerpt.startsWith("# YAMM\n\nYAMM sends mail merges")).toBe(true);
+    expect(excerpt).toContain("400 recipients a day");
+    // The page's order stays: the start, then (after a gap) the limits.
+    expect(excerpt.indexOf("# YAMM")).toBeLessThan(excerpt.indexOf("## Limits"));
+    expect(excerpt).toContain("…");
+  });
+
+  it("falls back to the page's start when no section has the words", () => {
+    const text = ["# Zoom\n\nIntro.", filler("A", 3000), filler("B", 3000)].join("\n\n");
+    const excerpt = excerptFor(text, "Drucker Toner", 4000);
+    expect(excerpt.startsWith("# Zoom\n\nIntro.")).toBe(true);
+    expect(excerpt).toContain("## A");
+    expect(excerpt.length).toBeLessThanOrEqual(4000);
+  });
+
+  it("splits a long text without headings at its paragraphs", () => {
+    const paragraphs = Array.from({ length: 60 }, (_, index) =>
+      index === 55
+        ? "Proton Pass shares the Zoom passkeys in the vault Zoom."
+        : `Paragraph ${index} `.repeat(8),
+    );
+    const excerpt = excerptFor(paragraphs.join("\n\n"), "Proton Pass Zoom", 2000);
+    expect(excerpt).toContain("shares the Zoom passkeys");
+    expect(excerpt.length).toBeLessThanOrEqual(2000);
+  });
+
+  it("gives the part the search matched, also when the question's words are not on the page", () => {
+    // A German question, an English page: the hit's passage (semantic search) locates the answer.
+    const quota = `## Quota\n\nThe mailer sends to at most 400 recipients a day; the quota resets at midnight. ${"Details of the quota. ".repeat(60)}`;
+    const text = [
+      "# Mailer\n\nThe mail merge tool for newsletters.",
+      filler("Set up", 1900),
+      filler("Templates", 1900),
+      filler("Reports", 1900),
+      quota,
+    ].join("\n\n");
+    const passage =
+      "Quota\n\nThe mailer sends to at most 400 recipients a day; the quota resets at midnight.";
+    const excerpt = excerptFor(text, "Wie viele Empfänger pro Tag?", 4000, passage);
+    expect(excerpt.length).toBeLessThanOrEqual(4000);
+    expect(excerpt.startsWith("# Mailer")).toBe(true);
+    expect(excerpt).toContain("400 recipients a day");
+    // Without the passage, the page's start and next sections come instead.
+    expect(excerptFor(text, "Wie viele Empfänger pro Tag?", 4000)).not.toContain("400 recipients a day");
+  });
+
+  it("finds a full-text fragment despite other line breaks and the fragment marks", () => {
+    const text = [
+      "# VPN\n\nRemote access.",
+      filler("Install", 3000),
+      filler("Clients", 3000),
+      "## Home office\n\nAt home, connect the VPN client\nbefore you open the file server.",
+    ].join("\n\n");
+    const fragment = "… At home, connect the VPN client before you open the file server …";
+    expect(excerptFor(text, "Fernzugang", 4000, fragment)).toContain("before you open the file server");
+  });
+});
