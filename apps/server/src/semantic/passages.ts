@@ -12,6 +12,12 @@ export const PASSAGES_VERSION = 1;
 const MAX_CHARS = 1_200;
 /** Most passages of one item; the rest of a very long text is not embedded. */
 const MAX_PASSAGES = 200;
+/**
+ * Most of the title before each passage: a passage and its title stay within
+ * about 1,400 characters, well below the 2,048 tokens the embedding service
+ * reads of an input (compose.semantic.yaml), so it never cuts a passage.
+ */
+const MAX_HEADING = 200;
 
 export type PassageSource = { ref: string | null; title: string; summary: string; body: string };
 
@@ -58,8 +64,8 @@ export function passagesOf(item: PassageSource): string[] {
   return passages;
 }
 
-/** What the model reads of a passage: the item's title, then the passage. */
+/** What the model reads of a passage: the item's title (its start), then the passage. */
 export function embeddingText(item: Pick<PassageSource, "ref" | "title">, passage: string): string {
-  const heading = headingOf(item);
+  const heading = headingOf(item).slice(0, MAX_HEADING);
   return passage ? `${heading}\n\n${passage}` : heading;
 }

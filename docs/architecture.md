@@ -234,7 +234,7 @@ sources (Handbook, CRM) keep their own search.
 
 - **Passages** (`passages.ts`): an item's summary and text in pieces of
   whole paragraphs, up to 1,200 characters, at most 200; each is embedded
-  with the item's title in front.
+  with the item's title (at most its first 200 characters) in front.
 - **Qdrant** (`qdrant.ts`): one collection per model
   (`connector_<model>_<hash>`, cosine). A point is one passage: its vector
   and, as payload, `item_id`, `source_id`, `passage` and the item's

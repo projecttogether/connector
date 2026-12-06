@@ -35,6 +35,11 @@ describe("passages", () => {
     expect(passagesOf(item(""))).toEqual([""]);
     expect(embeddingText({ ref: null, title: "Travel" }, "")).toBe("Travel");
     expect(embeddingText({ ref: "LB-12", title: "Travel" }, "By train.")).toBe("LB-12: Travel\n\nBy train.");
+    // A very long title: its start, so that title and passage stay well within the model's input.
+    const passage = "y".repeat(1_200);
+    expect(embeddingText({ ref: null, title: "t".repeat(1_000) }, passage)).toBe(
+      `${"t".repeat(200)}\n\n${passage}`,
+    );
   });
 
   it("embeds at most 200 passages of an item", () => {
