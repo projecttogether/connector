@@ -15,7 +15,7 @@ Sentry and troubleshooting. Every environment variable is described in
 - **PostgreSQL 16 or later:** a database of your own, or the one
   `compose.postgres.yaml` adds.
 - **For semantic search (optional):** Qdrant and an embedding service, or
-  the ones `compose.semantic.yaml` adds (about 4 GB more memory).
+  the ones `compose.semantic.yaml` adds (about 3 GB more memory).
 - **Caddy** (or another reverse proxy on the server) that terminates HTTPS.
 - **An OpenID Connect provider** for sign-in (Keycloak, Microsoft Entra ID,
   Google, Authentik, …), see [Identity and access](identity-and-access.md).
@@ -69,12 +69,14 @@ Optional: search then finds items of the index by meaning too
 - **Qdrant** keeps a vector per passage of each item, with the item's and
   source's IDs and who may see it, never the text.
 - **Text Embeddings Inference** runs `BAAI/bge-m3` (multilingual) on the
-  CPU with four threads: about 4 GB of memory, 2 passages a second. It
-  downloads the model (about 2 GB) at its first start.
+  CPU with four threads in batches of 2048 tokens: about 2.6 GB of memory,
+  3 passages a second (one thread: 2.1 GB, 0.8 passages a second; set
+  `OMP_NUM_THREADS`, `MKL_NUM_THREADS` and `RAYON_NUM_THREADS` for a smaller
+  server). It downloads the model (about 2 GB) at its first start.
 
 The worker embeds what is new or changed every minute: at the first start
-the whole index (about 10 minutes per thousand passages; a page has about
-six), then what each delivery changed. Items sent again unchanged are not
+the whole index (about 6 minutes per thousand passages with four threads;
+a page has about six), then what each delivery changed. Items sent again unchanged are not
 embedded again. Until an item is embedded, and whenever Qdrant or the embedding
 service does not answer, search finds it by its words alone; nothing
 fails. Neither service needs a backup: PostgreSQL stays the record, and
