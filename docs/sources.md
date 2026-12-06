@@ -31,6 +31,14 @@ do not count. A "quoted phrase" must be there whole, and a word with a
 minus before it (`-wifi`) leaves out the items that have it; such a search
 needs every other word. So a question finds the pages that answer it. A result shows the passage with the words.
 
+With semantic search ([Configuration](configuration.md#semantic-search-optional)),
+the index also finds items by meaning: a German question finds an English
+page, a question in other words the passage that answers it, without
+search terms written for it. Items with every word of the search still
+come first; a result found by meaning shows the passage that matched.
+Qdrant keeps only vectors and IDs: an item removed from the index loses
+its vectors within a minute.
+
 Items have IDs of the form `<source slug>:<type>:<id in the app>`, e.g.
 `logbook:decision:0196…`. Every item links back to its page in the app.
 

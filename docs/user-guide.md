@@ -20,6 +20,10 @@ the search page. It asks every source you may use at once and shows:
 Open a result in its app, or **Preview** it here. Filter by source with the
 chips above the results. When a source does not answer, the page says so.
 
+Where your admins turned on semantic search, Logbook, Library, Notion and
+IT Knowledge Base items are also found by meaning: ask in your own words or
+language, and the result shows the passage that fits.
+
 **Keys:** G then O opens the overview, G then S the search page, G then C
 Context, G then P People and G then A how to connect an agent. Ctrl+/ lists
 every shortcut. Shortcuts with single letters can be turned off under

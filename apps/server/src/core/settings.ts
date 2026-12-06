@@ -14,3 +14,7 @@ export async function putSetting(db: DbOrTx, key: string, value: Record<string, 
     .values({ key, value })
     .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: sql`now()` } });
 }
+
+export async function deleteSetting(db: DbOrTx, key: string) {
+  await db.delete(settings).where(eq(settings.key, key));
+}

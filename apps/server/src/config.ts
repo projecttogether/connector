@@ -121,6 +121,21 @@ const schema = z
      * Word forms ("laptops" finds "laptop") follow them; exact words always match.
      */
     SEARCH_LANGUAGES: withDefault(z.string(), "english"),
+    /**
+     * Semantic search of the index: Qdrant holds the vectors of the items'
+     * passages, made by an embedding service with an OpenAI-compatible
+     * `/embeddings` API (e.g. Text Embeddings Inference). Off unless
+     * QDRANT_URL and EMBEDDINGS_URL are both set.
+     */
+    QDRANT_URL: optional(z.url()),
+    QDRANT_API_KEY: optional(z.string().min(1)),
+    /** The API's base, e.g. http://embeddings/v1 (Connector adds /embeddings). */
+    EMBEDDINGS_URL: optional(z.url()),
+    /** The model the service runs, e.g. BAAI/bge-m3. Changing it rebuilds the vectors. */
+    EMBEDDINGS_MODEL: optional(z.string().min(1).max(200)),
+    EMBEDDINGS_API_KEY: optional(z.string().min(1)),
+    /** Passages less similar to a query than this (cosine, 0 to 1) are no semantic results. */
+    EMBEDDINGS_MIN_SCORE: withDefault(z.coerce.number().min(0).max(1), 0),
     /** How long a search waits for a live source (Handbook, CRM, Notion's database rows), in seconds. */
     SOURCE_TIMEOUT_SECONDS: withDefault(z.coerce.number().int().min(1).max(60), 8),
     /**
@@ -219,6 +234,20 @@ const schema = z
         });
       }
     }
+    if (Boolean(value.QDRANT_URL) !== Boolean(value.EMBEDDINGS_URL)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [value.QDRANT_URL ? "EMBEDDINGS_URL" : "QDRANT_URL"],
+        message: "Semantic search needs both QDRANT_URL and EMBEDDINGS_URL",
+      });
+    }
+    if (value.EMBEDDINGS_URL && !value.EMBEDDINGS_MODEL) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["EMBEDDINGS_MODEL"],
+        message: "Name the embedding model, e.g. BAAI/bge-m3",
+      });
+    }
     if (value.OAUTH_ALLOW_PRIVATE_CLIENT_URLS && deployed) {
       ctx.addIssue({
         code: "custom",
@@ -241,10 +270,21 @@ export type Config = z.infer<typeof schema> & {
   accessGroups: string[];
   /** Text search configurations, always ending with `simple` (exact words). */
   searchConfigs: string[];
+  /** Semantic search (QDRANT_URL, EMBEDDINGS_*); null when off. */
+  semantic: SemanticConfig | null;
   /** The MCP endpoint, e.g. https://connector.example.org/mcp */
   mcpUrl: string;
   /** The SCIM 2.0 base URL, e.g. https://connector.example.org/scim/v2 */
   scimUrl: string;
+};
+
+export type SemanticConfig = {
+  qdrantUrl: string;
+  qdrantApiKey: string | null;
+  embeddingsUrl: string;
+  model: string;
+  embeddingsApiKey: string | null;
+  minScore: number;
 };
 
 let cached: Config | undefined;
@@ -275,6 +315,17 @@ export function config(): Config {
       .map((group) => group.trim())
       .filter(Boolean),
     searchConfigs: [...new Set(languages), "simple"],
+    semantic:
+      value.QDRANT_URL && value.EMBEDDINGS_URL && value.EMBEDDINGS_MODEL
+        ? {
+            qdrantUrl: value.QDRANT_URL.replace(/\/+$/, ""),
+            qdrantApiKey: value.QDRANT_API_KEY ?? null,
+            embeddingsUrl: value.EMBEDDINGS_URL.replace(/\/+$/, ""),
+            model: value.EMBEDDINGS_MODEL,
+            embeddingsApiKey: value.EMBEDDINGS_API_KEY ?? null,
+            minScore: value.EMBEDDINGS_MIN_SCORE,
+          }
+        : null,
     mcpUrl: `${appUrl}/mcp`,
     scimUrl: `${appUrl}/scim/v2`,
   };

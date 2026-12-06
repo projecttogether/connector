@@ -40,5 +40,33 @@ services:
     volumes:
       - ./dev/keycloak:/opt/keycloak/data/import:ro
 
+  # Semantic search (QDRANT_URL); the integration tests use it too.
+  qdrant:
+    image: qdrant/qdrant:v1.20.2
+    ports:
+      - "127.0.0.1:6386:6333"
+    volumes:
+      - qdrant:/qdrant/storage
+
+  # The embedding model for semantic search (EMBEDDINGS_URL), only with
+  # --profile embeddings: it downloads about 2 GB at its first start. Tests
+  # use a stand-in instead.
+  embeddings:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+    profiles: [embeddings]
+    # Four threads: about 4 GB of memory and 2 passages a second (more
+    # threads take far more memory, hardly more speed).
+    command: ["--model-id", "BAAI/bge-m3", "--max-batch-tokens", "4096"]
+    environment:
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      RAYON_NUM_THREADS: "4"
+    ports:
+      - "127.0.0.1:8186:80"
+    volumes:
+      - embeddings:/data
+
 volumes:
   postgres:
+  qdrant:
+  embeddings:

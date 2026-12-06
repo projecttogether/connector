@@ -8,7 +8,7 @@ import { encryptJson } from "../core/crypto";
 /** Empties every table between tests. */
 export async function resetDatabase() {
   await getDb().execute(sql`
-    truncate table activity, items, link_requests, source_links, sources, group_members, groups, oauth_requests,
+    truncate table activity, items, vector_removals, link_requests, source_links, sources, group_members, groups, oauth_requests,
       oauth_grants, oauth_clients, service_token_sources, credentials, audit_log, settings, sessions, accounts, verifications,
       auth_rate_limits, users
       restart identity cascade

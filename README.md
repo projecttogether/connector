@@ -20,6 +20,10 @@ source, and orders results by which source wins when they disagree.
   own level, whose pages agents search by their text and list by their
   fields (read every few minutes, with an integration), and IT Knowledge
   Base pages with the site's own groups (by signed webhook).
+- **Search by words and by meaning.** Full-text search in every language
+  you configure, and optionally semantic search with Qdrant and a
+  multilingual model you run yourself: a German question finds an English
+  page.
 - **Source order.** Purpose and rules, decisions in force, knowledge base,
   logbook history, records, library: every result carries its level, and
   `get_context` groups a topic by it and points out decisions that are newer
@@ -48,7 +52,8 @@ source, and orders results by which source wins when they disagree.
 - **Deploys at any time:** a restart lets the requests in progress finish,
   and a job it cuts short starts over.
 
-Hono server, React web app, PostgreSQL, one Docker image.
+Hono server, React web app, PostgreSQL (and optionally Qdrant), one Docker
+image.
 
 ## Documentation
 

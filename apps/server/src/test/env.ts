@@ -1,9 +1,13 @@
 /**
  * Environment of every test process. Integration tests use TEST_DATABASE_URL
- * (default: the connector_test database of compose.dev.yaml).
+ * (default: the connector_test database of compose.dev.yaml) and, for
+ * semantic search, TEST_QDRANT_URL.
  */
 export const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://connector:connector@localhost:55452/connector_test";
+
+/** The Qdrant of compose.dev.yaml, for the tests of semantic search. */
+export const TEST_QDRANT_URL = process.env.TEST_QDRANT_URL ?? "http://localhost:6386";
 
 process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = TEST_DATABASE_URL;

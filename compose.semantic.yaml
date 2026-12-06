@@ -1,0 +1,48 @@
+# Adds semantic search: Qdrant and an embedding service (Text Embeddings
+# Inference with BAAI/bge-m3, multilingual) next to the application:
+#   COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.semantic.yaml
+# It sets QDRANT_URL, EMBEDDINGS_URL and EMBEDDINGS_MODEL for web and worker
+# (docs/configuration.md, Semantic search). The model (about 2 GB) is
+# downloaded at the first start; the worker then embeds the index, about
+# 10 minutes per thousand passages (a page has about six). Neither needs a
+# backup: the worker rebuilds Qdrant from PostgreSQL.
+
+x-semantic-environment: &semantic-environment
+  QDRANT_URL: http://qdrant:6333
+  EMBEDDINGS_URL: http://embeddings/v1
+  EMBEDDINGS_MODEL: BAAI/bge-m3
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.2
+    restart: unless-stopped
+    volumes:
+      - qdrant:/qdrant/storage
+
+  embeddings:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+    restart: unless-stopped
+    # Four threads: about 4 GB of memory and 2 passages a second (more
+    # threads take far more memory, hardly more speed).
+    command: ["--model-id", "BAAI/bge-m3", "--max-batch-tokens", "4096"]
+    environment:
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      RAYON_NUM_THREADS: "4"
+    volumes:
+      - embeddings:/data
+
+  web:
+    environment: *semantic-environment
+
+  worker:
+    environment: *semantic-environment
+    depends_on:
+      qdrant:
+        condition: service_started
+      embeddings:
+        condition: service_started
+
+volumes:
+  qdrant:
+  embeddings:

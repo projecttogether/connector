@@ -9,6 +9,8 @@ import type { DbOrTx } from "../db/client";
 import { items } from "../db/schema";
 import type { Principal } from "../auth/principal";
 import { normalizeGroup } from "../directory/groups";
+import { passagesOf } from "../semantic/passages";
+import { fuse, semanticMatches, type Audience } from "../semantic/search";
 import {
   SourceError,
   type Adapter,
@@ -285,6 +287,13 @@ function visible(keys: string[]): SQL {
 
 type Row = typeof items.$inferSelect;
 
+/**
+ * A result before it becomes a hit: the item, the text to show (null: its
+ * summary), and whether full-text search found it precisely (its exact
+ * reference, or every word).
+ */
+type Found = { row: Row; snippet: string | null; precise: boolean };
+
 const iso = (value: Date | null) => (value ? value.toISOString() : null);
 
 function snippetOf(text: string) {
@@ -340,6 +349,87 @@ export function indexAdapter(
     status: row.status,
   });
 
+  /*
+   * Items with some of the words count too, so that a question finds the
+   * items that answer it: an exact reference (`LB-12`) first, then items
+   * with every word (or the quoted phrase), then by how many of the words
+   * they have, then `ts_rank`.
+   */
+  const fullTextSearch = async (context: AdapterContext, query: string, limit: number): Promise<Found[]> => {
+    const all = sql`(${tsQuery(query)})`;
+    const words = await searchWords(context.db, query);
+    const any = words.length > 0 ? sql`(${sql.join(words.map(wordQuery), sql` || `)})` : all;
+    const matched =
+      words.length > 0
+        ? sql`(${sql.join(
+            words.map((word) => sql`(${items.searchVector} @@ ${wordQuery(word)})::int`),
+            sql` + `,
+          )})`
+        : sql`0`;
+    const ref = query.trim().toUpperCase();
+    const language = config().searchConfigs[0]!;
+    const headline = `StartSel=${HIGHLIGHT_START}, StopSel=${HIGHLIGHT_END}, MaxWords=35, MinWords=12, ShortWord=2, MaxFragments=1, FragmentDelimiter=" … "`;
+    const score = sql<number>`(case when upper(coalesce(${items.ref}, '')) = ${ref} then 100 else 0 end)
+      + (case when ${items.searchVector} @@ ${all} then 1 else 0 end) + ${matched}
+      + ts_rank(${items.searchVector}, ${any})`;
+    // The summary, unless only the whole text has the words (an answer deep in a page).
+    const inSummary = sql`(${textVector(sql`${items.title} || ' ' || ${items.summary}`)}) @@ ${any}`;
+    const inBody = sql`(${textVector(items.body)}) @@ ${any}`;
+    const text = sql`case when ${items.summary} = '' or (not ${inSummary} and ${inBody}) then ${items.body} else ${items.summary} end`;
+    return context.db
+      .select({
+        row: items,
+        snippet: sql<string | null>`ts_headline(${language}::regconfig, ${text}, ${any}, ${headline})`,
+        precise: sql<boolean>`(${items.searchVector} @@ ${all} or upper(coalesce(${items.ref}, '')) = ${ref})`,
+      })
+      .from(items)
+      .where(
+        and(
+          eq(items.sourceId, context.source.id),
+          sql`(${items.searchVector} @@ ${any} or ${items.searchVector} @@ ${all} or upper(coalesce(${items.ref}, '')) = ${ref})`,
+          visibleTo(context),
+        ),
+      )
+      .orderBy(desc(score), desc(sql`coalesce(${items.changedAt}, ${items.occurredAt})`))
+      .limit(limit);
+  };
+
+  /*
+   * The items nearest in meaning (semantic/search.ts), checked here like
+   * every result; the text shown is the passage that matched.
+   */
+  const semanticSearch = async (context: AdapterContext, query: string, limit: number): Promise<Found[]> => {
+    const { principal, source } = context;
+    const audience: Audience =
+      principal.kind === "service"
+        ? { allOf: options.serviceAudience?.(source) ?? [] }
+        : { anyOf: visibilityKeys(principal, teamPrefix(context.config)) };
+    const matches = await semanticMatches(source.id, query, limit * 2, audience, context.signal);
+    if (matches.length === 0) return [];
+    const rows = await context.db
+      .select()
+      .from(items)
+      .where(
+        and(
+          eq(items.sourceId, source.id),
+          inArray(
+            items.id,
+            matches.map((match) => match.itemId),
+          ),
+          visibleTo(context),
+        ),
+      );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return matches
+      .flatMap((match) => {
+        const row = byId.get(match.itemId);
+        if (!row) return [];
+        const passage = passagesOf(row)[match.passage];
+        return [{ row, snippet: passage ? passage.replace(/^#{1,6}\s+/gm, "") : null, precise: false }];
+      })
+      .slice(0, limit);
+  };
+
   return {
     kind,
 
@@ -359,48 +449,22 @@ export function indexAdapter(
     },
 
     /*
-     * Items with some of the words count too, so that a question finds the
-     * items that answer it: an exact reference (`LB-12`) first, then items
-     * with every word (or the quoted phrase), then by how many of the words
-     * they have, then `ts_rank`.
+     * Full-text search, and with QDRANT_URL semantic search, fused into one
+     * list (`fuse`): an exact reference (`LB-12`) and items with every word
+     * first.
      */
     async search(context, query, limit) {
-      const all = sql`(${tsQuery(query)})`;
-      const words = await searchWords(context.db, query);
-      const any = words.length > 0 ? sql`(${sql.join(words.map(wordQuery), sql` || `)})` : all;
-      const matched =
-        words.length > 0
-          ? sql`(${sql.join(
-              words.map((word) => sql`(${items.searchVector} @@ ${wordQuery(word)})::int`),
-              sql` + `,
-            )})`
-          : sql`0`;
-      const ref = query.trim().toUpperCase();
-      const language = config().searchConfigs[0]!;
-      const headline = `StartSel=${HIGHLIGHT_START}, StopSel=${HIGHLIGHT_END}, MaxWords=35, MinWords=12, ShortWord=2, MaxFragments=1, FragmentDelimiter=" … "`;
-      const score = sql<number>`(case when upper(coalesce(${items.ref}, '')) = ${ref} then 100 else 0 end)
-        + (case when ${items.searchVector} @@ ${all} then 1 else 0 end) + ${matched}
-        + ts_rank(${items.searchVector}, ${any})`;
-      // The summary, unless only the whole text has the words (an answer deep in a page).
-      const inSummary = sql`(${textVector(sql`${items.title} || ' ' || ${items.summary}`)}) @@ ${any}`;
-      const inBody = sql`(${textVector(items.body)}) @@ ${any}`;
-      const text = sql`case when ${items.summary} = '' or (not ${inSummary} and ${inBody}) then ${items.body} else ${items.summary} end`;
-      const rows = await context.db
-        .select({
-          row: items,
-          snippet: sql<string | null>`ts_headline(${language}::regconfig, ${text}, ${any}, ${headline})`,
-        })
-        .from(items)
-        .where(
-          and(
-            eq(items.sourceId, context.source.id),
-            sql`(${items.searchVector} @@ ${any} or ${items.searchVector} @@ ${all} or upper(coalesce(${items.ref}, '')) = ${ref})`,
-            visibleTo(context),
-          ),
-        )
-        .orderBy(desc(score), desc(sql`coalesce(${items.changedAt}, ${items.occurredAt})`))
-        .limit(limit);
-      return rows.map(({ row, snippet }) => hit(row, context.config, snippet));
+      const [byWords, byMeaning] = await Promise.all([
+        fullTextSearch(context, query, limit),
+        semanticSearch(context, query, limit),
+      ]);
+      return fuse(
+        byWords,
+        byMeaning,
+        (found) => found.row.id,
+        (found) => found.precise,
+        limit,
+      ).map(({ row, snippet }) => hit(row, context.config, snippet));
     },
 
     async fetch(context, type, externalId) {

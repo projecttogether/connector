@@ -7,6 +7,7 @@ import { reindexIfLanguagesChanged } from "../sources/index-store";
 import { syncDirectory } from "../directory/sync";
 import { checkLiveSources } from "../sources/health";
 import { syncNotionSources } from "../sources/notion-sync";
+import { syncVectors } from "../semantic/sync";
 import { pruneExpired } from "./prune";
 
 export type Stop = () => Promise<void>;
@@ -77,6 +78,7 @@ export function startHeartbeat(jobs: Scheduled[], touch: () => unknown): () => v
  * The worker: syncs the Keycloak directory (DIRECTORY=keycloak), checks
  * the live sources (SOURCE_CHECK_MINUTES), reads Notion sources into the
  * index (NOTION_SYNC_MINUTES; it looks every minute which are due),
+ * keeps Qdrant in step with the index (QDRANT_URL, every minute),
  * rebuilds the index when SEARCH_LANGUAGES changed, and removes
  * what expired (sign-in requests and tokens of connected apps, unfinished
  * account links, old log entries).
@@ -93,6 +95,10 @@ export function startWorker(): Stop {
     // A run starts syncs for 10 minutes, and each may take 12.
     every({ name: "notion-sync", minutes: 1, firstDelayMs: 10_000, maxRunMinutes: 30 }, (signal) =>
       syncNotionSources(getDb(), signal),
+    ),
+    // A run stops after 10 minutes; the next one goes on.
+    every({ name: "semantic-sync", minutes: 1, firstDelayMs: 20_000, maxRunMinutes: 30 }, (signal) =>
+      syncVectors(getDb(), signal),
     ),
   ];
   if (settings.SOURCE_CHECK_MINUTES > 0) {
