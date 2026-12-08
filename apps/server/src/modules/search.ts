@@ -109,10 +109,12 @@ router.post("/knowledge/search", async (c) => {
     results: response.results.map((result, index) => ({
       title: result.title,
       url: result.url,
-      text: excerptFor(items[index]?.text || plain(result.snippet) || result.title, MAX_KNOWLEDGE_TEXT, [
+      text: excerptFor(
+        items[index]?.text || plain(result.snippet) || result.title,
+        MAX_KNOWLEDGE_TEXT,
         plain(result.snippet),
-        ...(result.passage ? [result.passage] : []),
-      ]),
+        result.passage ?? "",
+      ),
       section: `${result.source.name}${result.status ? ` · ${result.status}` : ""}`,
     })),
   };
