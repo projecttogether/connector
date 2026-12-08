@@ -214,6 +214,34 @@ describe("semantic search", () => {
     expect(idsOf(await search(QUESTION, { userId: staff.id }))).not.toContain("itkb:page:book-meeting-room");
   });
 
+  it("gives bots the part of a long page found by meaning, also when its words matched elsewhere", async () => {
+    const section = (n: number) => `Section ${n}. ${"Keep the link to the call private. ".repeat(31)}`;
+    await store(sourceId, {
+      id: "zoom-rooms",
+      title: "Zoom rooms",
+      text: [
+        "Start a Zoom call from the calendar.",
+        ...[1, 2, 3, 4].map(section),
+        "To book the meeting room, add the room as a guest of the event.",
+      ].join("\n\n"),
+    });
+    await run();
+    const bot = await createAdminToken("service", "Support Agent");
+    const query = "zoom meetingraum buchen";
+
+    // Full-text search matches "zoom" at the page's start, semantic search the booking at its end.
+    const found = await search(query, { token: bot });
+    expect(idsOf(found)).toEqual(["itkb:page:zoom-rooms"]);
+    expect(found.results[0]?.snippet).not.toContain("book the meeting room");
+    const response = await request("POST", "/api/v1/knowledge/search", { token: bot, body: { query } });
+    expect(response.status).toBe(200);
+    const [result] = response.body.results as { url: string; text: string }[];
+    expect(result?.url).toBe(`${SITE}/zoom-rooms`);
+    expect(result?.text.length).toBeLessThanOrEqual(4000);
+    expect(result?.text).toContain("Start a Zoom call");
+    expect(result?.text).toContain("To book the meeting room, add the room as a guest of the event.");
+  });
+
   it("shows nobody a page they may not see", async () => {
     await store(sourceId, BOOKING);
     await store(sourceId, SERVER_ROOM);

@@ -460,20 +460,25 @@ export function indexAdapter(
     /*
      * Full-text search, and with QDRANT_URL semantic search, fused into one
      * list (`fuse`): an exact reference (`LB-12`) and items with every word
-     * first.
+     * first. An item semantic search found keeps its passage, also when
+     * full-text search found it too (the snippet is then the matching words).
      */
     async search(context, query, limit) {
       const [byWords, byMeaning] = await Promise.all([
         fullTextSearch(context, query, limit),
         semanticSearch(context, query, limit),
       ]);
+      const passages = new Map(byMeaning.map((found) => [found.row.id, found.snippet]));
       return fuse(
         byWords,
         byMeaning,
         (found) => found.row.id,
         (found) => found.precise,
         limit,
-      ).map(({ row, snippet }) => hit(row, context.config, snippet));
+      ).map(({ row, snippet }) => {
+        const passage = passages.get(row.id);
+        return { ...hit(row, context.config, snippet), ...(passage ? { passage } : {}) };
+      });
     },
 
     async fetch(context, type, externalId) {

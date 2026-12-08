@@ -85,10 +85,11 @@ Content-Type: application/json
 ```
 
 Results are ordered best first. An item longer than 4,000 characters
-comes as its start, then the part the search matched (the result's
-snippet, or the passage semantic search found) and the sections around
-it, then the rest while it fits, in the item's order, with “…” where text
-was left out. Bots may also use the MCP server and the
+comes as its start, then the parts the search matched (the words of the
+result's snippet and, with semantic search, the whole passage it found,
+also when the words matched too) and the sections around them, then the
+rest while it fits, in the item's order, with “…” where text was left
+out. Bots may also use the MCP server and the
 REST API (`GET /api/v1/search`, `GET /api/v1/items/<id>`,
 `POST /api/v1/items/<id>/rows`, `POST /api/v1/context`) with the same
 token.

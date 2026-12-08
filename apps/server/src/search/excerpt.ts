@@ -43,15 +43,16 @@ function normalize(text: string): { value: string; at: number[] } {
 /**
  * Where in `text` the hit's snippet is (a full-text fragment, or the passage
  * semantic search found): the whole snippet when the text has it (a passage
- * may contain "…" itself), else each of its pieces ("…" separates fragments)
- * as a span, found whole or by its start and end.
+ * may contain "…" itself; `shortest` is its shortest length), else each of
+ * its pieces ("…" separates fragments) as a span, found whole or by its
+ * start and end.
  */
-function snippetSpans(text: string, snippet: string): Block[] {
+function snippetSpans(text: string, snippet: string, shortest = MIN_PIECE): Block[] {
   const { value, at } = normalize(text);
   const spans: Block[] = [];
   const add = (from: number, to: number) => spans.push({ start: at[from]!, end: at[to - 1]! + 1 });
   const all = normalize(snippet.replace(/^[\s…]+|[\s…]+$/g, "")).value.trim();
-  const found = all.length >= MIN_PIECE ? value.indexOf(all) : -1;
+  const found = all.length >= shortest ? value.indexOf(all) : -1;
   if (found >= 0) {
     add(found, found + all.length);
     return spans;
@@ -155,19 +156,22 @@ function render(text: string, parts: Block[]): string {
 /**
  * What a bot reads of an item, at most `max` characters: the whole text when
  * it fits; otherwise its start (the title and what the page is for), then
- * the text the search matched (`snippet`: the hit's full-text fragment, or
- * the passage semantic search found) and the blocks around it, then the
- * other blocks in the page's order while they fit. The parts keep the page's
- * order; "…" marks what was left out. A bot asked about a page's last
- * section (a tool's limits at the end of a long page) then reads that
- * section when the search matched it. Without a match after the text's
- * first `max` characters, the excerpt is that start, as before.
+ * the text the search matched (`snippet`: the hit's full-text fragment;
+ * `passage`: the whole passage semantic search found, a part of the text,
+ * also when it is short) and the blocks around it, then the other blocks in
+ * the page's order while they fit. The parts keep the page's order; "…"
+ * marks what was left out. A bot asked about a page's last section (a
+ * tool's limits at the end of a long page) then reads that section when the
+ * search matched it. Without a match after the text's first `max`
+ * characters, the excerpt is that start, as before.
  */
-export function excerptFor(text: string, max: number, snippet = ""): string {
+export function excerptFor(text: string, max: number, snippet = "", passage = ""): string {
   if (text.length <= max) return text;
   const blocks = blocksOf(text, Math.floor(max / 2), Math.floor(max / 4));
   if (blocks.length === 0) return text.slice(0, max);
-  const spans = snippetSpans(text, snippet).map((span) => lineSpan(text, span, Math.floor(max / 2)));
+  const spans = [...snippetSpans(text, snippet), ...snippetSpans(text, passage, 1)].map((span) =>
+    lineSpan(text, span, Math.floor(max / 2)),
+  );
   // No match, or one in the start: the start, as before.
   if (spans.every((span) => span.end <= max)) return text.slice(0, max);
   const overlaps = (block: Block) => spans.some((span) => span.start < block.end && span.end > block.start);

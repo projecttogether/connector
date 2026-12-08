@@ -132,6 +132,37 @@ describe("excerptFor", () => {
     expect(excerpt.endsWith("…")).toBe(true);
   });
 
+  it("gives the parts both searches matched: the matching words and the semantic passage", () => {
+    const text = [
+      "# Tally\n\nForms and surveys.",
+      "## Set up\n\nCreate a form in the Tally workspace of your team.",
+      filler("Questions", 3000),
+      filler("Sharing", 3000),
+      "## Trash\n\nDeleted forms and their submissions stay in the trash for 90 days; restore them from there.",
+    ].join("\n\n");
+    const fragment = "Create a form in the Tally workspace of your team.";
+    const passage =
+      "Deleted forms and their submissions stay in the trash for 90 days; restore them from there.";
+    // The words matched near the start: alone, they keep the excerpt at the page's start.
+    expect(excerptFor(text, 4000, fragment)).not.toContain("90 days");
+    const excerpt = excerptFor(text, 4000, fragment, passage);
+    expect(excerpt).toContain("Tally workspace of your team");
+    expect(excerpt).toContain("trash for 90 days");
+    expect(excerpt.length).toBeLessThanOrEqual(4000);
+  });
+
+  it("gives a short semantic passage, whose words alone would be too short to look for", () => {
+    const text = [
+      "# Office\n\nThe Berlin office.",
+      filler("Rooms", 3000),
+      filler("Kitchen", 3000),
+      "## Keys\n\nAsk reception for a key.",
+    ].join("\n\n");
+    // A page's last passage can be short: found whole, it still counts; a snippet that short does not.
+    expect(excerptFor(text, 4000, "Ask reception for a key.")).not.toContain("Ask reception");
+    expect(excerptFor(text, 4000, "", "Ask reception for a key.")).toContain("Ask reception for a key.");
+  });
+
   it("finds a passage that contains an ellipsis itself", () => {
     const menu = "Open the menu at the top right of the mailer window and choose More";
     const rest = " to see every setting that the mailer offers for your account today.";

@@ -6,8 +6,16 @@ import type { Principal } from "../auth/principal";
 
 export type SourceRow = typeof sources.$inferSelect;
 
-/** A result before Connector adds the source's name and slug. */
-export type Hit = Omit<SearchResult, "source" | "id"> & { type: string; externalId: string };
+/**
+ * A result before Connector adds the source's name and slug. `passage`: the
+ * whole passage semantic search matched (the index's items), which bots'
+ * excerpts follow; the snippet shows only its start.
+ */
+export type Hit = Omit<SearchResult, "source" | "id"> & {
+  type: string;
+  externalId: string;
+  passage?: string;
+};
 
 /** A fetched item before Connector adds the source. */
 export type FetchedItem = Omit<Item, "source" | "id"> & { type: string; externalId: string };
