@@ -21,6 +21,7 @@ import {
   logActivity,
   queryRows,
   recentChanges,
+  searchWithPassages,
 } from "../search/federate";
 import { findColleagues } from "../directory/people";
 import { excerptFor } from "../search/excerpt";
@@ -90,14 +91,15 @@ router.get("/people", async (c) => {
 router.post("/knowledge/search", async (c) => {
   const principal = requirePrincipal(c);
   const input = await jsonBody(c, knowledgeSearchSchema);
-  const response = await federatedSearch(
+  const response = await searchWithPassages(
     getDb(),
     principal,
     { q: input.query, limit: input.limit, sources: undefined },
     "knowledge",
   );
   // Bots answer from the text: each result's item (when it is long, its start
-  // and the parts the search matched), else its snippet.
+  // and the parts the search matched: the matching words and the passage
+  // semantic search found), else its snippet.
   const items = await Promise.all(
     response.results.map((result) =>
       fetchItem(getDb(), principal, result.id, { log: false }).catch(() => null),
@@ -107,11 +109,10 @@ router.post("/knowledge/search", async (c) => {
     results: response.results.map((result, index) => ({
       title: result.title,
       url: result.url,
-      text: excerptFor(
-        items[index]?.text || plain(result.snippet) || result.title,
-        MAX_KNOWLEDGE_TEXT,
+      text: excerptFor(items[index]?.text || plain(result.snippet) || result.title, MAX_KNOWLEDGE_TEXT, [
         plain(result.snippet),
-      ),
+        ...(result.passage ? [result.passage] : []),
+      ]),
       section: `${result.source.name}${result.status ? ` · ${result.status}` : ""}`,
     })),
   };

@@ -16,7 +16,7 @@ describe("excerptFor", () => {
       filler("Templates", 3000),
       "## Limits\n\nYAMM sends to at most 400 recipients a day; the quota resets at midnight.",
     ].join("\n\n");
-    const excerpt = excerptFor(text, 4000, "YAMM sends to at most 400 recipients a day; the quota");
+    const excerpt = excerptFor(text, 4000, ["YAMM sends to at most 400 recipients a day; the quota"]);
     expect(excerpt.length).toBeLessThanOrEqual(4000);
     expect(excerpt.startsWith("# YAMM\n\nYAMM sends mail merges")).toBe(true);
     expect(excerpt).toContain("400 recipients a day");
@@ -27,7 +27,7 @@ describe("excerptFor", () => {
 
   it("gives the page's start, as before, when the search matched nothing in the text", () => {
     const text = ["# Zoom\n\nIntro.", filler("A", 3000), filler("B", 3000)].join("\n\n");
-    const excerpt = excerptFor(text, 4000, "A summary sentence that is not in the text at all.");
+    const excerpt = excerptFor(text, 4000, ["A summary sentence that is not in the text at all."]);
     expect(excerpt.startsWith("# Zoom\n\nIntro.")).toBe(true);
     expect(excerpt).toContain("## A");
     expect(excerpt.length).toBeLessThanOrEqual(4000);
@@ -35,8 +35,8 @@ describe("excerptFor", () => {
 
   it("gives all of the start when the match is in it or there is none", () => {
     const text = "Submit the receipts to the finance team ".repeat(105);
-    expect(excerptFor(text, 4000, "A summary that is not in the text.")).toBe(text.slice(0, 4000));
-    expect(excerptFor(text, 4000, "the receipts to the finance team Submit the receipts")).toBe(
+    expect(excerptFor(text, 4000, ["A summary that is not in the text."])).toBe(text.slice(0, 4000));
+    expect(excerptFor(text, 4000, ["the receipts to the finance team Submit the receipts"])).toBe(
       text.slice(0, 4000),
     );
   });
@@ -47,11 +47,9 @@ describe("excerptFor", () => {
         ? "Proton Pass shares the Zoom passkeys in the vault Zoom."
         : `Paragraph ${index} `.repeat(8),
     );
-    const excerpt = excerptFor(
-      paragraphs.join("\n\n"),
-      2000,
+    const excerpt = excerptFor(paragraphs.join("\n\n"), 2000, [
       "Proton Pass shares the Zoom passkeys in the vault Zoom.",
-    );
+    ]);
     expect(excerpt).toContain("shares the Zoom passkeys");
     expect(excerpt.length).toBeLessThanOrEqual(2000);
   });
@@ -68,7 +66,7 @@ describe("excerptFor", () => {
     ].join("\n\n");
     const passage =
       "Quota\n\nThe mailer sends to at most 400 recipients a day; the quota resets at midnight.";
-    const excerpt = excerptFor(text, 4000, passage);
+    const excerpt = excerptFor(text, 4000, [passage]);
     expect(excerpt.length).toBeLessThanOrEqual(4000);
     expect(excerpt.startsWith("# Mailer")).toBe(true);
     expect(excerpt).toContain("400 recipients a day");
@@ -84,7 +82,7 @@ describe("excerptFor", () => {
       "## Home office\n\nAt home, connect the VPN client\nbefore you open the file server.",
     ].join("\n\n");
     const fragment = "… At home, connect the VPN client before you open the file server …";
-    expect(excerptFor(text, 4000, fragment)).toContain("before you open the file server");
+    expect(excerptFor(text, 4000, [fragment])).toContain("before you open the file server");
   });
 
   it("gives every section a fragment spans", () => {
@@ -99,7 +97,7 @@ describe("excerptFor", () => {
     // The fragment starts at the end of "Reports" and runs into "Quota", with spaces for line breaks.
     const fragment =
       "… here. Background that answers nothing here. ## Quota The mailer sends to at most 400 recipients …";
-    const excerpt = excerptFor(text, 4000, fragment);
+    const excerpt = excerptFor(text, 4000, [fragment]);
     expect(excerpt).toContain("400 recipients a day");
     expect(excerpt.length).toBeLessThanOrEqual(4000);
   });
@@ -111,7 +109,7 @@ describe("excerptFor", () => {
         : `| Tool ${index} | Login with Google |`,
     );
     const text = `# Our software\n\nEvery tool and its login.\n\n${rows.join("\n")}\n\n## Contact\n\nAsk IT.`;
-    const excerpt = excerptFor(text, 1200, "| Proton Pass | Zoom passkeys in the vault Zoom |");
+    const excerpt = excerptFor(text, 1200, ["| Proton Pass | Zoom passkeys in the vault Zoom |"]);
     expect(excerpt).toContain("Zoom passkeys in the vault Zoom");
     expect(excerpt.startsWith("# Our software")).toBe(true);
     expect(excerpt).toContain("…");
@@ -125,11 +123,30 @@ describe("excerptFor", () => {
     const text = [intro, setUp, quota].join("\n\n");
     // A passage from the end of "Set up" into "Quota", as semantic search returns it.
     const passage = `${setUp.slice(-600)}\n\n${quota.slice(0, 600)}`.replace(/^#{1,6}\s+/gm, "");
-    const excerpt = excerptFor(text, 4000, passage);
+    const excerpt = excerptFor(text, 4000, [passage]);
     expect(excerpt).toContain("400 recipients a day");
     expect(excerpt.startsWith("# Mailer")).toBe(true);
     expect(excerpt.length).toBeLessThanOrEqual(4000);
     expect(excerpt.endsWith("…")).toBe(true);
+  });
+
+  it("gives the parts both searches matched: the matching words and the semantic passage", () => {
+    const text = [
+      "# Tally\n\nForms and surveys.",
+      "## Set up\n\nCreate a form in the Tally workspace of your team.",
+      filler("Questions", 3000),
+      filler("Sharing", 3000),
+      "## Trash\n\nDeleted forms and their submissions stay in the trash for 90 days; restore them from there.",
+    ].join("\n\n");
+    const fragment = "Create a form in the Tally workspace of your team.";
+    const passage =
+      "Deleted forms and their submissions stay in the trash for 90 days; restore them from there.";
+    // The words matched near the start: alone, they keep the excerpt at the page's start.
+    expect(excerptFor(text, 4000, [fragment])).not.toContain("90 days");
+    const excerpt = excerptFor(text, 4000, [fragment, passage]);
+    expect(excerpt).toContain("Tally workspace of your team");
+    expect(excerpt).toContain("trash for 90 days");
+    expect(excerpt.length).toBeLessThanOrEqual(4000);
   });
 
   it("finds a passage that contains an ellipsis itself", () => {
@@ -144,7 +161,7 @@ describe("excerptFor", () => {
     ].join("\n\n");
     // Each half of the passage is also in an earlier section; the whole is only under "Quota".
     const passage = `${menu}…${rest}`;
-    const excerpt = excerptFor(text, 4000, passage);
+    const excerpt = excerptFor(text, 4000, [passage]);
     expect(excerpt).toContain("400 recipients a day");
   });
 });

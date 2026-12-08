@@ -155,19 +155,21 @@ function render(text: string, parts: Block[]): string {
 /**
  * What a bot reads of an item, at most `max` characters: the whole text when
  * it fits; otherwise its start (the title and what the page is for), then
- * the text the search matched (`snippet`: the hit's full-text fragment, or
- * the passage semantic search found) and the blocks around it, then the
- * other blocks in the page's order while they fit. The parts keep the page's
- * order; "…" marks what was left out. A bot asked about a page's last
- * section (a tool's limits at the end of a long page) then reads that
- * section when the search matched it. Without a match after the text's
- * first `max` characters, the excerpt is that start, as before.
+ * the text the search matched (`anchors`: the hit's full-text fragment and
+ * the whole passage semantic search found, in this order) and the blocks
+ * around it, then the other blocks in the page's order while they fit. The
+ * parts keep the page's order; "…" marks what was left out. A bot asked
+ * about a page's last section (a tool's limits at the end of a long page)
+ * then reads that section when the search matched it. Without a match after
+ * the text's first `max` characters, the excerpt is that start, as before.
  */
-export function excerptFor(text: string, max: number, snippet = ""): string {
+export function excerptFor(text: string, max: number, anchors: string[] = []): string {
   if (text.length <= max) return text;
   const blocks = blocksOf(text, Math.floor(max / 2), Math.floor(max / 4));
   if (blocks.length === 0) return text.slice(0, max);
-  const spans = snippetSpans(text, snippet).map((span) => lineSpan(text, span, Math.floor(max / 2)));
+  const spans = anchors
+    .flatMap((anchor) => snippetSpans(text, anchor))
+    .map((span) => lineSpan(text, span, Math.floor(max / 2)));
   // No match, or one in the start: the start, as before.
   if (spans.every((span) => span.end <= max)) return text.slice(0, max);
   const overlaps = (block: Block) => spans.some((span) => span.start < block.end && span.end > block.start);

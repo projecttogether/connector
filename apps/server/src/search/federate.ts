@@ -73,7 +73,7 @@ function toItem(row: SourceRow, item: FetchedItem): Item {
 }
 
 /** Round-robin by rank within each source; within a round, the source order decides. */
-export function mergeResults(lists: SearchResult[][], limit: number): SearchResult[] {
+export function mergeResults<T extends SearchResult>(lists: T[][], limit: number): T[] {
   const ranked = lists.flatMap((list, sourceIndex) =>
     list.map((result, rank) => ({ result, rank, sourceIndex })),
   );
@@ -132,18 +132,27 @@ export async function pruneActivity(db: DbOrTx, days = config().ACTIVITY_LOG_DAY
   return result.rowCount ?? 0;
 }
 
-export async function federatedSearch(
+/** A result and the whole passage semantic search matched in it, or null (`Hit`). */
+export type ResultWithPassage = SearchResult & { passage: string | null };
+
+/**
+ * `federatedSearch` with each result's semantic passage: the knowledge API
+ * builds bots' excerpts around it. Other responses leave it out.
+ */
+export async function searchWithPassages(
   db: Db,
   principal: Principal,
   query: SearchQuery,
   action = "search",
-): Promise<SearchResponse> {
+): Promise<{ results: ResultWithPassage[]; sources: SourceOutcome[] }> {
   const started = performance.now();
   const { answers, outcomes, logged } = await useSources(db, principal, query.sources, (adapter, context) =>
     adapter.search(context, query.q, query.limit),
   );
   const results = mergeResults(
-    answers.map(({ row, value }) => value.map((hit) => toResult(row, hit))),
+    answers.map(({ row, value }) =>
+      value.map((hit) => ({ ...toResult(row, hit), passage: hit.passage ?? null })),
+    ),
     query.limit,
   );
   await logActivity(db, principal, {
@@ -153,7 +162,17 @@ export async function federatedSearch(
     sources: logged,
     ms: Math.round(performance.now() - started),
   });
-  return { query: query.q, results, sources: outcomes };
+  return { results, sources: outcomes };
+}
+
+export async function federatedSearch(
+  db: Db,
+  principal: Principal,
+  query: SearchQuery,
+  action = "search",
+): Promise<SearchResponse> {
+  const { results, sources } = await searchWithPassages(db, principal, query, action);
+  return { query: query.q, results: results.map(({ passage: _passage, ...result }) => result), sources };
 }
 
 /** One item by its ID; 404 when the source is unknown, closed to the caller, or has no such item. */

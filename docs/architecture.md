@@ -270,7 +270,12 @@ sources (Handbook, CRM) keep their own search.
   `fuse` merges both lists: precise full-text results (the exact
   reference, or every word) first, in their order; the rest by reciprocal
   rank fusion (k = 60). Measured on the IT Knowledge Base, precise hits
-  that semantic neighbours pushed down were the cost of plain fusion.
+  that semantic neighbours pushed down were the cost of plain fusion. A
+  result found both ways shows the matching words, and keeps the whole
+  passage (`Hit.passage`): the knowledge API builds a bot's excerpt of a
+  long item around both (`excerptFor`). Measured with the Support Agent's
+  own queries on the IT Knowledge Base, the answer's text then reached the
+  model in 131 of 143 questions instead of 124.
 - **Failures:** when Qdrant or the embedding service fails, search goes on
   by words alone and the sync tries again; a warning is logged at most
   every 10 minutes per task, and one line when it works again. Search
