@@ -5,7 +5,7 @@
 #   migrate  apply database migrations, then exit
 #   cli …    the operator command, e.g. `cli settings list` (docs/deployment.md)
 
-FROM node:26.13.1-bookworm-slim AS base
+FROM node:26.14.0-bookworm-slim AS base
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/server/package.json apps/server/
@@ -39,7 +39,7 @@ FROM base AS prod-deps
 # optional peers (vitest, drizzle-kit, esbuild): the server needs none of them.
 RUN npm ci --omit=dev --omit=optional --workspace @connector/server --include-workspace-root=false --no-audit --no-fund
 
-FROM node:26.13.1-bookworm-slim AS runtime
+FROM node:26.14.0-bookworm-slim AS runtime
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000 \
