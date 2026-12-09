@@ -14,13 +14,13 @@ x-semantic-environment: &semantic-environment
 
 services:
   qdrant:
-    image: qdrant/qdrant:v1.20.2
+    image: qdrant/qdrant:v1.20.3
     restart: unless-stopped
     volumes:
       - qdrant:/qdrant/storage
 
   embeddings:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1
     restart: unless-stopped
     # Four threads and batches of 2048 tokens (a passage has at most 1,200
     # characters; --auto-truncate cuts longer input instead of refusing it):
